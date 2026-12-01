@@ -1,0 +1,50 @@
+# Weekly learning loop: Claude reviews the week's rejected PRs, review comments and CI failures,
+# and opens ONE pull request that updates CLAUDE.md (and skills). You merge or close it.
+# Needs the CLAUDE_CODE_OAUTH_TOKEN secret (created by /install-github-app in Claude Code).
+name: claude-learn
+
+on:
+  schedule:
+    - cron: "17 13 * * 1"   # Mondays 08:17 Toronto (EST)
+  workflow_dispatch:
+
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: claude-learn
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Review the last 7 days of this repository:
+            - pull requests closed without merging, and review comments asking for changes
+            - failed CI runs and the commits that fixed them
+            Find mistakes that happened 2 or more times.
+            For each, add ONE short rule to the "## Lessons" section of CLAUDE.md, or update the
+            relevant .claude/skills file. Remove rules that are now wrong. Keep Lessons to 25 rules
+            or fewer and CLAUDE.md under 150 lines. If nothing recurred, change nothing.
+            Write a short reason for each change to /tmp/learn-notes.md.
+          claude_args: |
+            --max-turns 25
+            --allowedTools "Read,Edit,Write,Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh run list:*),Bash(gh run view:*)"
+
+      - name: Default notes when nothing changed
+        run: test -f /tmp/learn-notes.md || echo "No recurring issues found this week." > /tmp/learn-notes.md
+
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: claude/weekly-lessons
+          title: "Weekly lessons: CLAUDE.md update"
+          body-path: /tmp/learn-notes.md
+          commit-message: "Update CLAUDE.md lessons from the past week"

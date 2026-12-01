@@ -104,3 +104,6 @@ coverage.xml
 .cache/
 *.bak
 *.tmp
+
+# Claude Code personal settings
+.claude/settings.local.json
