@@ -1,12 +1,22 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { EstimateCalculator } from '../components/EstimateCalculator';
+import { EstimateCalculator, type CalculatorDraft } from '../components/EstimateCalculator';
 import { ConvertEstimateDialog } from '../components/ConvertEstimateDialog';
 import { estimatesApi } from '../api/estimates';
 import { clientsApi, type ClientCreate } from '../api/clients';
 import { useAuthStore } from '../store/authStore';
 import { formatCurrency, formatDate } from '../lib/utils';
+import {
+  NEW_ESTIMATE_DRAFT_ID,
+  clearEstimateDraft,
+  estimateDraftKey,
+  listEstimateDraftIds,
+  loadEstimateDraft,
+  storeCalculatorDraft,
+  storeRecipientDraft,
+  type EstimateDraft,
+} from '../lib/estimateDraft';
 import type { Estimate } from '../types';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -18,6 +28,10 @@ const STATUS_COLORS: Record<string, string> = {
 
 const EMPTY_PROSPECT: ClientCreate = { name: '', address: '', phone_number: '', email: '' };
 
+function formatDraftTime(savedAt: number): string {
+  return new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeStyle: 'short' }).format(savedAt);
+}
+
 export function AdminEstimate() {
   const queryClient = useQueryClient();
   const [view, setView] = useState<'list' | 'builder'>('list');
@@ -28,7 +42,24 @@ export function AdminEstimate() {
   const [showConverted, setShowConverted] = useState(false);
   const [convertingId, setConvertingId] = useState<number | null>(null);
   const [convertedBanner, setConvertedBanner] = useState<{ jobId: number; estimateNumber: string } | null>(null);
-  const { isManager } = useAuthStore();
+  const [restoredDraft, setRestoredDraft] = useState<EstimateDraft | null>(null);
+  const [calculatorRevision, setCalculatorRevision] = useState(0);
+  const [, setDraftListRevision] = useState(0);
+  const { isManager, user } = useAuthStore();
+  const userId = user?.id ?? null;
+  const newEstimateDraftKey = userId == null ? null : estimateDraftKey(userId, NEW_ESTIMATE_DRAFT_ID);
+  const openDraftKey = userId == null ? null : estimateDraftKey(userId, openEstimate?.id ?? NEW_ESTIMATE_DRAFT_ID);
+
+  const handleCalculatorDraftChange = useCallback((calculator: CalculatorDraft | null) => {
+    if (openDraftKey) storeCalculatorDraft(openDraftKey, calculator);
+  }, [openDraftKey]);
+
+  // Who a new estimate is for lives on this page, not in the calculator, so it is kept
+  // in the same draft or a resumed estimate would come back without its client.
+  useEffect(() => {
+    if (view !== 'builder' || openEstimate || !newEstimateDraftKey) return;
+    storeRecipientDraft(newEstimateDraftKey, { clientMode, selectedClientId, prospectDraft });
+  }, [view, openEstimate, newEstimateDraftKey, clientMode, selectedClientId, prospectDraft]);
 
   // Converted estimates have a job_id, so the standalone filter hides them. The
   // toggle keeps them reachable - this is the only estimates list in the app.
@@ -52,6 +83,7 @@ export function AdminEstimate() {
     mutationFn: (id: number) => estimatesApi.duplicate(id),
     onSuccess: (copy) => {
       queryClient.invalidateQueries({ queryKey: ['estimates'] });
+      setRestoredDraft(null);
       setOpenEstimate(copy);
       setView('builder');
     },
@@ -66,16 +98,20 @@ export function AdminEstimate() {
     }
   };
 
+  // Starting a new estimate resumes an unsaved one rather than silently replacing it.
   const handleNew = () => {
+    const draft = newEstimateDraftKey ? loadEstimateDraft(newEstimateDraftKey) : null;
     setOpenEstimate(null);
-    setSelectedClientId(null);
-    setProspectDraft(EMPTY_PROSPECT);
-    setClientMode('existing');
+    setSelectedClientId(draft?.recipient?.selectedClientId ?? null);
+    setProspectDraft(draft?.recipient?.prospectDraft ?? EMPTY_PROSPECT);
+    setClientMode(draft?.recipient?.clientMode ?? 'existing');
+    setRestoredDraft(draft);
     setView('builder');
   };
 
   const handleOpen = async (id: number) => {
     const full = await estimatesApi.get(id);
+    setRestoredDraft(userId == null ? null : loadEstimateDraft(estimateDraftKey(userId, id)));
     setOpenEstimate(full);
     setView('builder');
   };
@@ -83,6 +119,31 @@ export function AdminEstimate() {
   const handleClose = () => {
     setView('list');
     setOpenEstimate(null);
+    setRestoredDraft(null);
+  };
+
+  const handleDiscardOpenDraft = () => {
+    if (!window.confirm('Discard your unsaved changes?')) return;
+    if (openDraftKey) clearEstimateDraft(openDraftKey);
+    if (!openEstimate) {
+      setSelectedClientId(null);
+      setProspectDraft(EMPTY_PROSPECT);
+      setClientMode('existing');
+    }
+    setRestoredDraft(null);
+    setCalculatorRevision((revision) => revision + 1);
+  };
+
+  const handleDiscardNewEstimateDraft = () => {
+    if (!window.confirm('Discard this unsaved estimate?')) return;
+    if (newEstimateDraftKey) clearEstimateDraft(newEstimateDraftKey);
+    setDraftListRevision((revision) => revision + 1);
+  };
+
+  const clearSavedEstimateDrafts = (saved: Estimate) => {
+    if (userId == null) return;
+    clearEstimateDraft(estimateDraftKey(userId, saved.id));
+    clearEstimateDraft(estimateDraftKey(userId, NEW_ESTIMATE_DRAFT_ID));
   };
 
   const handleSaved = () => {
@@ -116,6 +177,20 @@ export function AdminEstimate() {
             </button>
           </div>
         </div>
+
+        {restoredDraft && (
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 flex items-center justify-between gap-4">
+            <p className="text-sm text-amber-800">
+              Restored unsaved changes from {formatDraftTime(restoredDraft.savedAt)}.
+            </p>
+            <button
+              onClick={handleDiscardOpenDraft}
+              className="text-sm font-medium text-amber-700 hover:text-amber-900"
+            >
+              Discard changes
+            </button>
+          </div>
+        )}
 
         {!openEstimate && (
           <div className="bg-white rounded-lg shadow p-4 space-y-3">
@@ -190,8 +265,10 @@ export function AdminEstimate() {
 
         <div className="bg-white rounded-lg shadow p-6">
           <EstimateCalculator
-            key={openEstimate?.id ?? 'new'}
+            key={`${openEstimate?.id ?? NEW_ESTIMATE_DRAFT_ID}:${calculatorRevision}`}
             initialEstimate={openEstimate || undefined}
+            initialDraft={restoredDraft?.calculator ?? undefined}
+            onDraftChange={handleCalculatorDraftChange}
             // Without this the calculator saves job_id: null and silently unlinks
             // an estimate that has already been converted to a job.
             jobId={openEstimate?.job?.id ?? null}
@@ -203,6 +280,8 @@ export function AdminEstimate() {
               || (clientMode === 'prospect' ? prospectDraft.address : undefined)
             }
             onSaved={(saved) => {
+              clearSavedEstimateDrafts(saved);
+              setRestoredDraft(null);
               setOpenEstimate(saved);
               handleSaved();
             }}
@@ -212,6 +291,9 @@ export function AdminEstimate() {
       </div>
     );
   }
+
+  const newEstimateDraft = newEstimateDraftKey ? loadEstimateDraft(newEstimateDraftKey) : null;
+  const estimateIdsWithDrafts = userId == null ? new Set<number>() : listEstimateDraftIds(userId);
 
   return (
     <div className="space-y-6">
@@ -229,6 +311,22 @@ export function AdminEstimate() {
           New Estimate
         </button>
       </div>
+
+      {newEstimateDraft && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex items-center justify-between gap-4">
+          <p className="text-sm text-amber-800">
+            Unsaved estimate from {formatDraftTime(newEstimateDraft.savedAt)}.
+          </p>
+          <div className="flex items-center gap-4">
+            <button onClick={handleNew} className="text-sm font-medium text-obatek hover:underline">
+              Resume
+            </button>
+            <button onClick={handleDiscardNewEstimateDraft} className="text-sm text-gray-500 hover:text-gray-700">
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
 
       {convertedBanner && (
         <div className="bg-green-50 border border-green-200 rounded-lg p-4 flex items-center justify-between gap-4">
@@ -306,6 +404,11 @@ export function AdminEstimate() {
                       <span className={`text-xs font-medium px-2 py-1 rounded-full ${STATUS_COLORS[e.status] || STATUS_COLORS.draft}`}>
                         {e.status}
                       </span>
+                      {estimateIdsWithDrafts.has(e.id) && (
+                        <span className="ml-2 text-xs font-medium px-2 py-1 rounded-full bg-amber-100 text-amber-800">
+                          Unsaved changes
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-2">
