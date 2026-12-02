@@ -428,14 +428,14 @@ export function AdminEstimate() {
                         <button
                           onClick={() => handleDownload(e, false)}
                           className="text-obatek hover:text-obatek-dark transition-colors text-xs font-medium"
-                          title="Download full PDF (internal use, includes hour breakdown)"
+                          title="Download full PDF (internal use, includes the hour and cost breakdown)"
                         >
                           Full
                         </button>
                         <button
                           onClick={() => handleDownload(e, true)}
                           className="text-obatek hover:text-obatek-dark transition-colors text-xs font-medium"
-                          title="Download customer copy PDF (no internal hour breakdown)"
+                          title="Client quote PDF: scope and totals only, no cost breakdown"
                         >
                           Customer
                         </button>
