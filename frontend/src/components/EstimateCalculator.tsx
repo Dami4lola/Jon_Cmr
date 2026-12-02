@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { estimatesApi } from '../api/estimates';
 import { clientsApi, type ClientCreate } from '../api/clients';
@@ -14,6 +14,8 @@ interface EstimateCalculatorProps {
   onApply?: (total: number) => void;
   onSaved?: (estimate: Estimate) => void;
   onClose: () => void;
+  initialDraft?: CalculatorDraft;
+  onDraftChange?: (draft: CalculatorDraft | null) => void;
 }
 
 interface TaskRow {
@@ -198,6 +200,96 @@ function toolingFromEstimate(estimate?: Estimate): ToolingRow[] {
   }));
 }
 
+export interface CalculatorDraft {
+  scopeOfWork: string;
+  tasks: TaskRow[];
+  crewSize: number;
+  techsTraveling: number;
+  linkTravelToCrew: boolean;
+  address: string;
+  distanceKm: number | null;
+  kmPinned: boolean;
+  equipmentRows: EquipmentRow[];
+  materialRows: MaterialRow[];
+  nonHomeDepotMaterialRows: MaterialRow[];
+  scaffoldingRows: ScaffoldingRow[];
+  toolingRows: ToolingRow[];
+  dumpFee: number;
+  permitsFee: number;
+  engineeringFee: number;
+  heavyEquipmentRate: number;
+  redsealTechs: number;
+  redsealRate: number;
+  linkRedsealToCrew: boolean;
+  includeAdmin: boolean;
+  adminFee: number;
+  includeHst: boolean;
+}
+
+interface FreshCalculatorInputs {
+  initialEstimate?: Estimate;
+  initialAddress?: string;
+  defaultAdminFee: number;
+  defaultRedsealRate: number;
+}
+
+function freshCalculatorState({
+  initialEstimate,
+  initialAddress,
+  defaultAdminFee,
+  defaultRedsealRate,
+}: FreshCalculatorInputs): CalculatorDraft {
+  return {
+    scopeOfWork: initialEstimate?.scope_of_work || '',
+    tasks: initialEstimate ? tasksFromEstimate(initialEstimate) : defaultTasks(),
+    crewSize: initialEstimate?.crew_size ?? 1,
+    techsTraveling: initialEstimate?.techs_traveling ?? 1,
+    linkTravelToCrew: !initialEstimate,
+    address: initialEstimate?.address_override || initialAddress || '',
+    distanceKm: initialEstimate?.distance_km != null ? parseFloat(initialEstimate.distance_km) : null,
+    kmPinned: false,
+    equipmentRows: equipmentFromEstimate(initialEstimate),
+    materialRows: materialsFromEstimate(initialEstimate),
+    // Separate section for items not on Home Depot's site / inventory items -
+    // no autocomplete search, just plain description/qty/unit-cost. Both lists
+    // are combined into one flat material_rows array on save (see buildPayload)
+    // since the backend doesn't distinguish where a material line came from -
+    // reopening an existing estimate loads everything into the Home Depot list.
+    nonHomeDepotMaterialRows: [],
+    scaffoldingRows: scaffoldingRowsForCalculator(initialEstimate),
+    toolingRows: toolingFromEstimate(initialEstimate),
+    dumpFee: initialEstimate ? parseFloat(initialEstimate.dump_fee) : 0,
+    permitsFee: initialEstimate ? parseFloat(initialEstimate.permits_fee) : 0,
+    engineeringFee: initialEstimate ? parseFloat(initialEstimate.engineering_fee) : 0,
+    heavyEquipmentRate: initialEstimate ? parseFloat(initialEstimate.heavy_equipment_rate) : 120,
+    redsealTechs: initialEstimate?.redseal_techs ?? 0,
+    redsealRate: initialEstimate ? parseFloat(initialEstimate.redseal_rate) : defaultRedsealRate,
+    // Deliberately off for a new estimate, unlike the travel link above. Most jobs mix
+    // Red Seal and ordinary work, and linking to crew size billed the whole crew at the
+    // Red Seal rate the moment a single task was tagged.
+    linkRedsealToCrew: false,
+    includeAdmin: initialEstimate?.include_admin_fee ?? true,
+    adminFee: initialEstimate ? parseFloat(initialEstimate.admin_fee) : defaultAdminFee,
+    includeHst: initialEstimate?.include_hst ?? true,
+  };
+}
+
+// Rows restored from a draft keep the ids they were saved with, so rows added after
+// restoring must be numbered past them or two rows would edit as one.
+function reserveRestoredRowIds(draft: CalculatorDraft) {
+  const restoredRows = [
+    ...draft.tasks, ...draft.equipmentRows, ...draft.materialRows,
+    ...draft.nonHomeDepotMaterialRows, ...draft.scaffoldingRows, ...draft.toolingRows,
+  ];
+  rowIdCounter = Math.max(rowIdCounter, ...restoredRows.map((row) => row.id + 1));
+}
+
+// Row ids are handed out afresh on every mount, so they say nothing about whether the
+// estimate itself changed.
+function comparableDraft(draft: CalculatorDraft): string {
+  return JSON.stringify(draft, (key, value) => (key === 'id' ? undefined : value));
+}
+
 export function EstimateCalculator({
   initialAddress,
   initialEstimate,
@@ -207,6 +299,8 @@ export function EstimateCalculator({
   onApply,
   onSaved,
   onClose,
+  initialDraft,
+  onDraftChange,
 }: EstimateCalculatorProps) {
   const { data: rates } = useQuery({
     queryKey: ['estimate-rates'],
@@ -224,14 +318,25 @@ export function EstimateCalculator({
   const [estimateId, setEstimateId] = useState<number | null>(initialEstimate?.id ?? null);
   const [estimateNumber, setEstimateNumber] = useState<string | null>(initialEstimate?.estimate_number ?? null);
 
-  const [scopeOfWork, setScopeOfWork] = useState(initialEstimate?.scope_of_work || '');
-  const [tasks, setTasks] = useState<TaskRow[]>(() => (initialEstimate ? tasksFromEstimate(initialEstimate) : defaultTasks()));
-  const [crewSize, setCrewSize] = useState(initialEstimate?.crew_size ?? 1);
-  const [techsTraveling, setTechsTraveling] = useState(initialEstimate?.techs_traveling ?? 1);
-  const [linkTravelToCrew, setLinkTravelToCrew] = useState(!initialEstimate);
+  const freshState = () =>
+    freshCalculatorState({ initialEstimate, initialAddress, defaultAdminFee, defaultRedsealRate });
+  const [openingState] = useState<CalculatorDraft>(() => {
+    if (!initialDraft) return freshState();
+    reserveRestoredRowIds(initialDraft);
+    return initialDraft;
+  });
+  // What the calculator shows when opened afresh, or as last saved. Anything that
+  // differs from it is unsaved work and is reported through onDraftChange.
+  const [baseline, setBaseline] = useState<CalculatorDraft>(() => (initialDraft ? freshState() : openingState));
+
+  const [scopeOfWork, setScopeOfWork] = useState(openingState.scopeOfWork);
+  const [tasks, setTasks] = useState<TaskRow[]>(openingState.tasks);
+  const [crewSize, setCrewSize] = useState(openingState.crewSize);
+  const [techsTraveling, setTechsTraveling] = useState(openingState.techsTraveling);
+  const [linkTravelToCrew, setLinkTravelToCrew] = useState(openingState.linkTravelToCrew);
 
   const seedAddress = initialEstimate?.address_override || initialAddress || '';
-  const [address, setAddress] = useState(seedAddress);
+  const [address, setAddress] = useState(openingState.address);
   // initialAddress arrives after mount on the Estimates page, where the calculator
   // renders beside the client picker - so the field has to follow the prop, not just
   // seed from it. The ref remembers what was auto-filled so a typed address survives.
@@ -243,56 +348,50 @@ export function EstimateCalculator({
     setAddress((current) => nextAutoFilledAddress(current, incoming, autoFilledAddress.current));
     autoFilledAddress.current = incoming;
   }, [initialAddress]);
-  const [distanceKm, setDistanceKm] = useState<number | null>(
-    initialEstimate?.distance_km != null ? parseFloat(initialEstimate.distance_km) : null
-  );
+  const [distanceKm, setDistanceKm] = useState<number | null>(openingState.distanceKm);
   const [distanceLoading, setDistanceLoading] = useState(false);
   const [distanceError, setDistanceError] = useState<string | null>(null);
   // A saved estimate's km is manager-tuned for staging yards and ferries, and the
   // backend carries it through to the job rather than re-measuring, so reopening one
   // must not quietly re-query and overwrite it. Editing the address still does.
-  const lastLookedUpAddress = useRef(initialEstimate?.distance_km != null ? seedAddress : '');
-  const kmPinned = useRef(false);
+  const lastLookedUpAddress = useRef(openingState.distanceKm != null ? openingState.address : '');
+  const kmPinned = useRef(openingState.kmPinned);
   const pendingLookupAddress = useRef('');
   const debouncedAddress = useDebouncedValue(address, 800);
 
-  const [equipmentRows, setEquipmentRows] = useState<EquipmentRow[]>(() => equipmentFromEstimate(initialEstimate));
-  const [materialRows, setMaterialRows] = useState<MaterialRow[]>(() => materialsFromEstimate(initialEstimate));
-  // Separate section for items not on Home Depot's site / inventory items -
-  // no autocomplete search, just plain description/qty/unit-cost. Both lists
-  // are combined into one flat material_rows array on save (see buildPayload)
-  // since the backend doesn't distinguish where a material line came from -
-  // reopening an existing estimate loads everything into the Home Depot list.
-  const [nonHomeDepotMaterialRows, setNonHomeDepotMaterialRows] = useState<MaterialRow[]>([]);
-  const [scaffoldingRows, setScaffoldingRows] = useState<ScaffoldingRow[]>(() =>
-    scaffoldingRowsForCalculator(initialEstimate)
+  const [equipmentRows, setEquipmentRows] = useState<EquipmentRow[]>(openingState.equipmentRows);
+  const [materialRows, setMaterialRows] = useState<MaterialRow[]>(openingState.materialRows);
+  const [nonHomeDepotMaterialRows, setNonHomeDepotMaterialRows] = useState<MaterialRow[]>(
+    openingState.nonHomeDepotMaterialRows
   );
-  const [toolingRows, setToolingRows] = useState<ToolingRow[]>(() => toolingFromEstimate(initialEstimate));
+  const [scaffoldingRows, setScaffoldingRows] = useState<ScaffoldingRow[]>(openingState.scaffoldingRows);
+  const [toolingRows, setToolingRows] = useState<ToolingRow[]>(openingState.toolingRows);
   const [activeSearchRowId, setActiveSearchRowId] = useState<number | null>(null);
 
-  const [dumpFee, setDumpFee] = useState(initialEstimate ? parseFloat(initialEstimate.dump_fee) : 0);
-  const [permitsFee, setPermitsFee] = useState(initialEstimate ? parseFloat(initialEstimate.permits_fee) : 0);
-  const [engineeringFee, setEngineeringFee] = useState(initialEstimate ? parseFloat(initialEstimate.engineering_fee) : 0);
-  const [heavyEquipmentRate, setHeavyEquipmentRate] = useState(
-    initialEstimate ? parseFloat(initialEstimate.heavy_equipment_rate) : 120
-  );
-  const [redsealTechs, setRedsealTechs] = useState(initialEstimate?.redseal_techs ?? 0);
-  const [redsealRate, setRedsealRate] = useState(initialEstimate ? parseFloat(initialEstimate.redseal_rate) : defaultRedsealRate);
-  // Deliberately off for a new estimate, unlike the travel link above. Most jobs mix
-  // Red Seal and ordinary work, and linking to crew size billed the whole crew at the
-  // Red Seal rate the moment a single task was tagged.
-  const [linkRedsealToCrew, setLinkRedsealToCrew] = useState(false);
-  const [includeAdmin, setIncludeAdmin] = useState(initialEstimate?.include_admin_fee ?? true);
-  const [adminFee, setAdminFee] = useState(initialEstimate ? parseFloat(initialEstimate.admin_fee) : 50);
-  const [includeHst, setIncludeHst] = useState(initialEstimate?.include_hst ?? true);
+  const [dumpFee, setDumpFee] = useState(openingState.dumpFee);
+  const [permitsFee, setPermitsFee] = useState(openingState.permitsFee);
+  const [engineeringFee, setEngineeringFee] = useState(openingState.engineeringFee);
+  const [heavyEquipmentRate, setHeavyEquipmentRate] = useState(openingState.heavyEquipmentRate);
+  const [redsealTechs, setRedsealTechs] = useState(openingState.redsealTechs);
+  const [redsealRate, setRedsealRate] = useState(openingState.redsealRate);
+  const [linkRedsealToCrew, setLinkRedsealToCrew] = useState(openingState.linkRedsealToCrew);
+  const [includeAdmin, setIncludeAdmin] = useState(openingState.includeAdmin);
+  const [adminFee, setAdminFee] = useState(openingState.adminFee);
+  const [includeHst, setIncludeHst] = useState(openingState.includeHst);
+
+  // The rates load after mount. A new estimate takes them as its defaults, but a restored
+  // draft keeps the fees that were typed into it.
+  useEffect(() => {
+    if (initialEstimate) return;
+    setBaseline((current) => ({ ...current, adminFee: defaultAdminFee }));
+    if (!initialDraft) setAdminFee(defaultAdminFee);
+  }, [defaultAdminFee, initialEstimate, initialDraft]);
 
   useEffect(() => {
-    if (!initialEstimate) setAdminFee(defaultAdminFee);
-  }, [defaultAdminFee, initialEstimate]);
-
-  useEffect(() => {
-    if (!initialEstimate) setRedsealRate(defaultRedsealRate);
-  }, [defaultRedsealRate, initialEstimate]);
+    if (initialEstimate) return;
+    setBaseline((current) => ({ ...current, redsealRate: defaultRedsealRate }));
+    if (!initialDraft) setRedsealRate(defaultRedsealRate);
+  }, [defaultRedsealRate, initialEstimate, initialDraft]);
 
   useEffect(() => {
     if (linkTravelToCrew) setTechsTraveling(crewSize);
@@ -446,6 +545,25 @@ export function EstimateCalculator({
   };
   const removeToolingRow = (id: number) => setToolingRows((rows) => rows.filter((r) => r.id !== id));
 
+  const draft = useMemo<CalculatorDraft>(() => ({
+    scopeOfWork, tasks, crewSize, techsTraveling, linkTravelToCrew,
+    address, distanceKm, kmPinned: kmPinned.current,
+    equipmentRows, materialRows, nonHomeDepotMaterialRows, scaffoldingRows, toolingRows,
+    dumpFee, permitsFee, engineeringFee, heavyEquipmentRate,
+    redsealTechs, redsealRate, linkRedsealToCrew, includeAdmin, adminFee, includeHst,
+  }), [
+    scopeOfWork, tasks, crewSize, techsTraveling, linkTravelToCrew,
+    address, distanceKm,
+    equipmentRows, materialRows, nonHomeDepotMaterialRows, scaffoldingRows, toolingRows,
+    dumpFee, permitsFee, engineeringFee, heavyEquipmentRate,
+    redsealTechs, redsealRate, linkRedsealToCrew, includeAdmin, adminFee, includeHst,
+  ]);
+
+  useEffect(() => {
+    if (!onDraftChange) return;
+    onDraftChange(comparableDraft(draft) === comparableDraft(baseline) ? null : draft);
+  }, [draft, baseline, onDraftChange]);
+
   const buildPayload = (resolvedClientId: number | null): EstimatePayload => ({
     job_id: jobId ?? null,
     client_id: resolvedClientId,
@@ -490,7 +608,7 @@ export function EstimateCalculator({
       .map((r, i) => ({ description: r.desc, quantity: r.qty, unit_cost: r.unitCost, sort_order: i })),
   });
 
-  const saveMutation = useMutation({
+  const saveMutation = useMutation<Estimate, Error, CalculatorDraft>({
     mutationFn: async () => {
       // A "new prospect" estimate has no client_id yet - create the real
       // Client record now, at save time, so it shows up in the client
@@ -511,9 +629,10 @@ export function EstimateCalculator({
       const payload = buildPayload(resolvedClientId);
       return estimateId ? estimatesApi.update(estimateId, payload) : estimatesApi.create(payload);
     },
-    onSuccess: (saved) => {
+    onSuccess: (saved, savedDraft) => {
       setEstimateId(saved.id);
       setEstimateNumber(saved.estimate_number);
+      setBaseline(savedDraft);
       onSaved?.(saved);
     },
   });
@@ -1182,7 +1301,7 @@ export function EstimateCalculator({
         )}
         <button
           type="button"
-          onClick={() => saveMutation.mutate()}
+          onClick={() => saveMutation.mutate(draft)}
           disabled={saveMutation.isPending}
           className="px-3 py-1.5 border border-obatek text-obatek rounded-lg text-xs font-medium hover:bg-obatek/10 disabled:opacity-50"
         >

@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { EstimateCalculator } from './EstimateCalculator';
+import { EstimateCalculator, type CalculatorDraft } from './EstimateCalculator';
 import { estimatesApi } from '../api/estimates';
 import type { Estimate, QuickQuoteRates } from '../types';
 
@@ -191,5 +191,106 @@ describe('EstimateCalculator scaffolding on a reopened estimate', () => {
 
     expect(renderedScaffoldingLabels()).toEqual([FRAMES, 'Crossers', JACKS, PLANKS]);
     expect(scaffoldingRow('Crossers').quantity).toHaveValue(56);
+  });
+});
+
+function makeDraft(overrides: Partial<CalculatorDraft> = {}): CalculatorDraft {
+  return {
+    scopeOfWork: 'Draft scope',
+    tasks: [{ id: 900, phase: 'build', description: 'Repoint', hours: 21, usesHeavyEquipment: false, usesRedseal: false }],
+    crewSize: 1,
+    techsTraveling: 1,
+    linkTravelToCrew: false,
+    address: '',
+    distanceKm: null,
+    kmPinned: false,
+    equipmentRows: [],
+    materialRows: [],
+    nonHomeDepotMaterialRows: [],
+    scaffoldingRows: [],
+    toolingRows: [],
+    dumpFee: 0,
+    permitsFee: 0,
+    engineeringFee: 0,
+    heavyEquipmentRate: 120,
+    redsealTechs: 0,
+    redsealRate: 100,
+    linkRedsealToCrew: false,
+    includeAdmin: true,
+    adminFee: 50,
+    includeHst: true,
+    ...overrides,
+  };
+}
+
+function renderWithDraft(props: { initialEstimate?: Estimate; initialDraft?: CalculatorDraft; initialAddress?: string }) {
+  const onDraftChange = vi.fn();
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <EstimateCalculator {...props} clientId={1} onClose={vi.fn()} onDraftChange={onDraftChange} />
+    </QueryClientProvider>
+  );
+  return onDraftChange;
+}
+
+const scopeBox = () => screen.getByPlaceholderText(/pick up materials/) as HTMLTextAreaElement;
+const adminFeeBox = () => screen.getByText('Admin fee').nextElementSibling as HTMLInputElement;
+const lastDraftReported = (onDraftChange: ReturnType<typeof vi.fn>) => onDraftChange.mock.calls.at(-1)?.[0];
+
+describe('EstimateCalculator unsaved work', () => {
+  it('reports nothing for an estimate that was only opened', async () => {
+    const onDraftChange = renderWithDraft({ initialEstimate: makeEstimate([]) });
+    await waitFor(() => expect(onDraftChange).toHaveBeenCalled());
+    expect(lastDraftReported(onDraftChange)).toBeNull();
+  });
+
+  it('reports an edit, and stops reporting it once the edit is undone', async () => {
+    const user = userEvent.setup();
+    const onDraftChange = renderWithDraft({ initialEstimate: makeEstimate([]) });
+
+    await user.type(scopeBox(), ' and flashing');
+    expect(lastDraftReported(onDraftChange)?.scopeOfWork).toBe('Repoint the chimney and flashing');
+
+    await user.clear(scopeBox());
+    await user.type(scopeBox(), 'Repoint the chimney');
+    expect(lastDraftReported(onDraftChange)).toBeNull();
+  });
+
+  it('opens a restored draft instead of the saved estimate, and keeps reporting it as unsaved', async () => {
+    const onDraftChange = renderWithDraft({ initialEstimate: makeEstimate([]), initialDraft: makeDraft() });
+    expect(scopeBox().value).toBe('Draft scope');
+    await waitFor(() => expect(lastDraftReported(onDraftChange)?.scopeOfWork).toBe('Draft scope'));
+  });
+
+  it('keeps a restored admin fee when the standing rates arrive', async () => {
+    vi.mocked(estimatesApi.getRates).mockResolvedValue({ admin_fee: '75.00', redseal_rate: '110.00' } as QuickQuoteRates);
+    renderWithDraft({ initialDraft: makeDraft({ adminFee: 60 }) });
+    await waitFor(() => expect(estimatesApi.getRates).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(adminFeeBox().value).toBe('60');
+  });
+
+  it('takes the standing admin fee on a fresh estimate', async () => {
+    vi.mocked(estimatesApi.getRates).mockResolvedValue({ admin_fee: '75.00', redseal_rate: '110.00' } as QuickQuoteRates);
+    renderWithDraft({});
+    await waitFor(() => expect(adminFeeBox().value).toBe('75'));
+  });
+
+  it('does not re-measure the distance a restored draft already has', async () => {
+    renderWithDraft({ initialDraft: makeDraft({ address: '12 Site Road, Hamilton', distanceKm: 42 }) });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(estimatesApi.distancePreview).not.toHaveBeenCalled();
+  });
+
+  it('numbers rows added after restoring past the restored ones', async () => {
+    const user = userEvent.setup();
+    const onDraftChange = renderWithDraft({ initialDraft: makeDraft() });
+    await user.click(screen.getAllByRole('button', { name: /add task/i })[0]);
+    const taskIds: number[] = lastDraftReported(onDraftChange).tasks.map((task: { id: number }) => task.id);
+    expect(taskIds).toHaveLength(2);
+    expect(taskIds.find((id) => id !== 900)).toBeGreaterThan(900);
   });
 });
