@@ -328,6 +328,14 @@ class TestEstimateApi:
         assert pdf_resp.headers["content-type"] == "application/pdf"
         assert pdf_resp.content[:4] == b"%PDF"
 
+    def test_customer_pdf_download(self, client):
+        create_resp = client.post("/api/estimates/", json=MINIMAL_PAYLOAD)
+        estimate_id = create_resp.json()["id"]
+        pdf_resp = client.get(f"/api/estimates/{estimate_id}/pdf", params={"customer": True})
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.content[:4] == b"%PDF"
+        assert "_Customer.pdf" in pdf_resp.headers["content-disposition"]
+
     def test_delete(self, client):
         create_resp = client.post("/api/estimates/", json=MINIMAL_PAYLOAD)
         estimate_id = create_resp.json()["id"]

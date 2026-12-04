@@ -1285,7 +1285,7 @@ export function EstimateCalculator({
               type="button"
               onClick={() => handleDownloadPdf(false)}
               className="px-3 py-1.5 border border-obatek text-obatek rounded-lg text-xs font-medium hover:bg-obatek/10"
-              title="Full detail, including the Preplanning/Build/Finishing hour breakdown - for internal use"
+              title="Full detail, including the hour and cost breakdown - for internal use"
             >
               Download PDF (Full)
             </button>
@@ -1293,7 +1293,7 @@ export function EstimateCalculator({
               type="button"
               onClick={() => handleDownloadPdf(true)}
               className="px-3 py-1.5 border border-obatek text-obatek rounded-lg text-xs font-medium hover:bg-obatek/10"
-              title="Summary only, no internal hour breakdown - the version to send to the client"
+              title="Client quote PDF: scope and totals only, no cost breakdown"
             >
               Download PDF (Customer Copy)
             </button>

@@ -5,7 +5,9 @@ Uses ReportLab. Layout mirrors the business's own "Work Estimate" template
 block at the bottom) rather than a generic invoice-style design.
 """
 import os
+import re
 from io import BytesIO
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.units import inch
 from reportlab.lib import colors
@@ -93,12 +95,98 @@ def _amount_or_slash(value) -> str:
     return f"${value:,.2f}" if value and value > 0 else "/"
 
 
+BOLD_MARKER = re.compile(r"\*\*(.+?)\*\*", re.DOTALL)
+
+
+def _rich_text(text: str) -> str:
+    """Typed text as ReportLab Paragraph markup.
+
+    Escapes first so a '<' or '&' in a scope cannot break the Paragraph parser, then
+    renders **wrapped** text bold and keeps the line breaks the estimator typed.
+    """
+    markup = BOLD_MARKER.sub(r"<b>\1</b>", escape(text))
+    return markup.replace("\r\n", "\n").replace("\n", "<br/>")
+
+
+def _charges_table_rows(estimate: Estimate, customer_copy: bool) -> list[list[str]]:
+    """The rows of the charges table.
+
+    The client copy shows only what the client pays, never how the price is built up.
+    The internal copy lists every charge line, with '/' for the unused ones.
+    """
+    if customer_copy:
+        if not estimate.include_hst:
+            return [["Total", f"${estimate.total:,.2f}"]]
+        return [
+            ["Subtotal", f"${estimate.subtotal:,.2f}"],
+            ["HST (13%)", f"${estimate.hst_amount:,.2f}"],
+            ["Total after taxes", f"${estimate.total:,.2f}"],
+        ]
+
+    scaffolding_total = sum(
+        (row.rate_per_day * row.quantity for row in estimate.scaffolding_rows), 0
+    ) * estimate.travel_days
+
+    charges_rows = [
+        ("Labour", estimate.labour_amount),
+        ("Kms", estimate.travel_amount),
+        ("Materials (before tax)", estimate.materials_amount),
+        ("Scaffolding", scaffolding_total),
+        ("Tooling / Supplies", estimate.tooling_amount),
+        ("Heavy Equipment", estimate.heavy_equipment_amount),
+        ("Red Seal Labour", estimate.redseal_amount),
+        ("Rental", estimate.rental_amount),
+        ("Fuel", estimate.fuel_amount),
+        ("Dump Fee", estimate.dump_fee),
+        ("Admin Fee", estimate.admin_amount),
+        ("Permit Fee", estimate.permits_fee),
+        ("Engineering Fee", estimate.engineering_fee),
+    ]
+
+    rows = [["Description", "Amount ($)"]]
+    rows.extend([label, _amount_or_slash(value)] for label, value in charges_rows)
+    rows.append(["Subtotal", f"${estimate.subtotal:,.2f}"])
+    total_label = "Total with HST (13%)" if estimate.include_hst else "Total"
+    rows.append([total_label, f"${estimate.total:,.2f}"])
+    return rows
+
+
+def _charges_table(estimate: Estimate, customer_copy: bool) -> Table:
+    style = [
+        ("GRID", (0, 0), (-1, -1), 0.5, BORDER_COLOR),
+        ("TEXTCOLOR", (0, 0), (-1, -1), TEXT_COLOR),
+        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+        ("LEFTPADDING", (0, 0), (0, -1), 6),
+    ]
+    if customer_copy:
+        style += [
+            ("FONTSIZE", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("BACKGROUND", (0, -1), (-1, -1), LIGHT_BG),
+        ]
+    else:
+        style += [
+            ("BACKGROUND", (0, 0), (-1, 0), LIGHT_BG),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTNAME", (0, -2), (-1, -1), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ]
+
+    table = Table(_charges_table_rows(estimate, customer_copy), colWidths=[5.0 * inch, 2.0 * inch])
+    table.setStyle(TableStyle(style))
+    return table
+
+
 def generate_estimate_pdf(estimate: Estimate, customer_copy: bool = False) -> bytes:
     """Generate a PDF estimate and return it as bytes.
 
-    customer_copy=True omits the internal Preplanning/Build/Finishing hour
-    breakdown - that's the version meant to actually be sent to the client;
-    the full version (customer_copy=False) is for internal use.
+    customer_copy=True is the quote sent to the client: scope, duration and the
+    subtotal, HST and total only - no hour breakdown and no charge lines. The full
+    version (customer_copy=False) is for internal use.
     """
     buffer = BytesIO()
 
@@ -203,7 +291,7 @@ def generate_estimate_pdf(estimate: Estimate, customer_copy: bool = False) -> by
     # ==============================
     if estimate.scope_of_work:
         elements.append(Paragraph("Scope of Work", section_heading))
-        elements.append(Paragraph(estimate.scope_of_work, scope_style))
+        elements.append(Paragraph(_rich_text(estimate.scope_of_work), scope_style))
 
     # ==============================
     # 3. ESTIMATED DURATION
@@ -260,50 +348,7 @@ def generate_estimate_pdf(estimate: Estimate, customer_copy: bool = False) -> by
     # ==============================
     # 5. CHARGES TABLE
     # ==============================
-    scaffolding_total = sum(
-        (row.rate_per_day * row.quantity for row in estimate.scaffolding_rows), 0
-    ) * estimate.travel_days
-
-    charges_rows = [
-        ("Labour", estimate.labour_amount),
-        ("Kms", estimate.travel_amount),
-        ("Materials (before tax)", estimate.materials_amount),
-        ("Scaffolding", scaffolding_total),
-        ("Tooling / Supplies", estimate.tooling_amount),
-        ("Heavy Equipment", estimate.heavy_equipment_amount),
-        ("Red Seal Labour", estimate.redseal_amount),
-        ("Rental", estimate.rental_amount),
-        ("Fuel", estimate.fuel_amount),
-        ("Dump Fee", estimate.dump_fee),
-        ("Admin Fee", estimate.admin_amount),
-        ("Permit Fee", estimate.permits_fee),
-        ("Engineering Fee", estimate.engineering_fee),
-    ]
-
-    charges_data = [["Description", "Amount ($)"]]
-    for label, value in charges_rows:
-        charges_data.append([label, _amount_or_slash(value)])
-
-    charges_data.append(["Subtotal", f"${estimate.subtotal:,.2f}"])
-    if estimate.include_hst:
-        charges_data.append(["Total with HST (13%)", f"${estimate.total:,.2f}"])
-    else:
-        charges_data.append(["Total", f"${estimate.total:,.2f}"])
-
-    t_charges = Table(charges_data, colWidths=[5.0 * inch, 2.0 * inch])
-    t_charges.setStyle(TableStyle([
-        ("GRID", (0, 0), (-1, -1), 0.5, BORDER_COLOR),
-        ("BACKGROUND", (0, 0), (-1, 0), LIGHT_BG),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTNAME", (0, -2), (-1, -1), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
-        ("TEXTCOLOR", (0, 0), (-1, -1), TEXT_COLOR),
-        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
-        ("TOPPADDING", (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-        ("LEFTPADDING", (0, 0), (0, -1), 6),
-    ]))
-    elements.append(t_charges)
+    elements.append(_charges_table(estimate, customer_copy))
     elements.append(Spacer(1, 0.25 * inch))
 
     # ==============================
@@ -312,7 +357,7 @@ def generate_estimate_pdf(estimate: Estimate, customer_copy: bool = False) -> by
     if estimate.notes:
         elements.append(Paragraph("<b>Notes</b>", label_style))
         elements.append(Spacer(1, 4))
-        elements.append(Paragraph(estimate.notes, value_style))
+        elements.append(Paragraph(_rich_text(estimate.notes), value_style))
         elements.append(Spacer(1, 0.15 * inch))
 
     # ==============================
