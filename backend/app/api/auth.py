@@ -2,7 +2,7 @@
 Authentication API endpoints
 """
 import logging
-from fastapi import APIRouter, HTTPException, status, Depends, Body
+from fastapi import APIRouter, HTTPException, status, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from sqlmodel import Session, select
@@ -16,13 +16,16 @@ from ..schemas.auth import Token, LoginRequest, RegisterRequest, UserResponse, F
 from ..services.auth import verify_password, get_password_hash, create_access_token, create_refresh_token, decode_token, create_password_reset_token, verify_password_reset_token
 from ..services.email import send_password_reset_email
 from ..seed import get_role_by_name
+from ..rate_limit import limiter
 from .deps import DBSession, CurrentUser
 
 router = APIRouter()
 
 
 @router.post("/login", response_model=Token)
+@limiter.limit("10/minute;50/hour")
 def login(
+    request: Request,
     session: DBSession,
     form_data: OAuth2PasswordRequestForm = Depends(),
 ):
@@ -39,7 +42,7 @@ def login(
     user = session.exec(statement).first()
 
     if not user:
-        logger.warning(f"LOGIN_FAIL: username '{form_data.username}' not found in database")
+        logger.warning("LOGIN_FAIL: unknown username")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
@@ -47,10 +50,7 @@ def login(
         )
 
     if not verify_password(form_data.password, user.hashed_password):
-        logger.warning(
-            f"LOGIN_FAIL: password mismatch for '{form_data.username}' "
-            f"(hash prefix: {user.hashed_password[:10] if user.hashed_password else 'None'})"
-        )
+        logger.warning(f"LOGIN_FAIL: password mismatch for user id {user.id}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
@@ -82,7 +82,9 @@ class RegisterResponse(BaseModel):
 
 
 @router.post("/register", response_model=RegisterResponse)
+@limiter.limit("5/hour")
 def register(
+    request: Request,
     session: DBSession,
     data: RegisterRequest,
 ):
@@ -123,10 +125,6 @@ def register(
         is_active=True,
     )
     user.roles.append(worker_role)
-    if data.wants_estimator_access:
-        estimator_role = get_role_by_name(session, "estimator")
-        if estimator_role:
-            user.roles.append(estimator_role)
     session.add(user)
     session.commit()
     session.refresh(user)
@@ -135,9 +133,6 @@ def register(
     worker = Worker(
         user_id=user.id,
         name=data.name,
-        hourly_rate=data.hourly_rate,
-        charges_hst=data.charges_hst,
-        is_employee=data.is_employee,
     )
     session.add(worker)
     session.commit()
@@ -220,7 +215,9 @@ def refresh_token(
 
 
 @router.post("/forgot-password", response_model=MessageResponse)
+@limiter.limit("5/hour")
 def forgot_password(
+    request: Request,
     session: DBSession,
     data: ForgotPasswordRequest,
 ):
@@ -243,7 +240,9 @@ def forgot_password(
 
 
 @router.post("/reset-password", response_model=MessageResponse)
+@limiter.limit("10/hour")
 def reset_password(
+    request: Request,
     session: DBSession,
     data: ResetPasswordRequest,
 ):

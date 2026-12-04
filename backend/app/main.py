@@ -4,14 +4,15 @@ OBATEK FastAPI Application Entry Point
 import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 from contextlib import asynccontextmanager
-import os
 
 from .config import settings
 from .database import create_db_and_tables
 from .seed import seed_roles
 from .middleware import LoggingMiddleware, register_exception_handlers
+from .rate_limit import limiter
 
 logger = logging.getLogger(__name__)
 
@@ -32,11 +33,6 @@ async def lifespan(app: FastAPI):
         logger.info(f"bcrypt version: {bcrypt.__version__}")
     except Exception as e:
         logger.warning(f"Could not detect bcrypt version: {e}")
-
-    # Create upload directories
-    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
-    os.makedirs(os.path.join(settings.UPLOAD_DIR, "receipts"), exist_ok=True)
-    os.makedirs(os.path.join(settings.UPLOAD_DIR, "inspections"), exist_ok=True)
 
     # Start SMS reminder scheduler if Twilio is configured
     if settings.TWILIO_ACCOUNT_SID:
@@ -60,6 +56,8 @@ app = FastAPI(
 
 # Register exception handlers
 register_exception_handlers(app)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Add middleware
 app.add_middleware(LoggingMiddleware)
@@ -72,9 +70,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Mount static files for uploads
-app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
 # Include routers
 app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])

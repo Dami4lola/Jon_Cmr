@@ -1,12 +1,12 @@
 """
-Unit tests for invoice calculation logic (_round_hours, HST_RATE).
+Unit tests for the hour rounding and HST rate in the money engine.
 These are pure function tests — no database or HTTP client required.
 """
 from decimal import Decimal
 import pytest
 
-# _round_hours is a module-level helper; importing it directly is intentional
-from app.api.invoices import _round_hours, HST_RATE, MINIMUM_HOURS
+# Tested in services/job_cost.py, the only copy that invoices and payroll use.
+from app.services.job_cost import _round_hours, HST_RATE, MINIMUM_HOURS
 
 
 class TestRoundHours:

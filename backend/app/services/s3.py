@@ -6,7 +6,7 @@ import uuid
 import logging
 from urllib.parse import urlparse
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 
 from ..config import settings
@@ -82,7 +82,7 @@ def generate_presigned_url(public_url: str, expiry: int = 3600) -> str:
             Params={"Bucket": settings.AWS_S3_BUCKET_NAME, "Key": key},
             ExpiresIn=expiry,
         )
-    except ClientError as e:
+    except (ClientError, BotoCoreError) as e:
         logger.warning(f"Failed to generate presigned URL for {key}: {e}")
         return public_url
 

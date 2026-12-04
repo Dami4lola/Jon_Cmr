@@ -22,7 +22,6 @@ from app.models import Client, Job, Timesheet, User, Worker
 def engine():
     import os
     os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
-    os.makedirs("uploads", exist_ok=True)
 
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool

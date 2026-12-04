@@ -22,7 +22,7 @@ Frontend (run from `frontend/`):
 
 ```bash
 npm install
-npm run dev                       # http://localhost:5173, proxies /api and /uploads to :8000
+npm run dev                       # http://localhost:5173, proxies /api to :8000
 npm run build                     # generate-icons + tsc + vite build
 npm run test:run                  # vitest once; `npm test` for watch mode
 npx vitest run src/components/WorkerPicker.test.tsx   # single test file

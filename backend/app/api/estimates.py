@@ -9,7 +9,7 @@ import math
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import Response
 from sqlmodel import select
 from sqlalchemy.exc import IntegrityError
@@ -31,6 +31,7 @@ from ..models import (
 )
 from ..models.estimate import EstimateStatus
 from ..services.distance import calculate_distance
+from ..services.document_numbers import next_document_number
 from ..services.material_pricing import search_materials
 from ..services.estimate_pdf import generate_estimate_pdf
 from ..services.job_prep import job_details_from_estimate
@@ -61,6 +62,7 @@ from ..schemas.estimate import (
 )
 from .invoices import LABOUR_RATE, REDSEAL_RATE, MINIMUM_HOURS, DEFAULT_KM_RATE, HST_RATE
 from .jobs import JOB_RESPONSE_LOADS, job_to_response
+from ..rate_limit import limiter
 from .deps import DBSession, ManagerUser, EstimatorUser
 
 logger = logging.getLogger(__name__)
@@ -197,7 +199,8 @@ def list_job_types():
 
 
 @router.post("/quick-quote", response_model=QuickQuoteResponse)
-def quick_quote(data: QuickQuoteRequest, session: DBSession):
+@limiter.limit("20/hour")
+def quick_quote(request: Request, data: QuickQuoteRequest, session: DBSession):
     """
     Public, unauthenticated endpoint backing the customer-facing quick estimate
     form. Only needs a work type, area size, and address - no login required.
@@ -440,23 +443,7 @@ def _calculate_estimate_amounts(
 
 def generate_estimate_number(session) -> str:
     """Generate unique estimate number: EST-YYYY-NNNN"""
-    year = date.today().year
-    prefix = f"EST-{year}-"
-
-    statement = (
-        select(Estimate)
-        .where(Estimate.estimate_number.startswith(prefix))
-        .order_by(Estimate.estimate_number.desc())
-    )
-    last_estimate = session.exec(statement).first()
-
-    if last_estimate:
-        last_num = int(last_estimate.estimate_number.split("-")[-1])
-        new_num = last_num + 1
-    else:
-        new_num = 1
-
-    return f"{prefix}{new_num:04d}"
+    return next_document_number(session, Estimate.estimate_number, f"EST-{date.today().year}-")
 
 
 def _load_estimate(session, estimate_id: int) -> Estimate | None:

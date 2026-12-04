@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { createSyncStoragePersister } from '@tanstack/query-sync-storage-persister';
+import axios from 'axios';
 import api from '../api/client';
 
 export const queryClient = new QueryClient({
@@ -66,8 +67,11 @@ export function clearMutationQueue() {
   localStorage.removeItem(MUTATION_QUEUE_KEY);
 }
 
-// Process a single mutation
-async function processMutation(mutation: QueuedMutation): Promise<boolean> {
+type MutationOutcome = 'sent' | 'offline' | 'rejected';
+
+// A request that never got a response leaves the mutation queued without spending a
+// retry: a worker on a patchy site connection must not lose a timesheet that way.
+async function processMutation(mutation: QueuedMutation): Promise<MutationOutcome> {
   try {
     switch (mutation.method) {
       case 'POST':
@@ -80,62 +84,59 @@ async function processMutation(mutation: QueuedMutation): Promise<boolean> {
         await api.delete(mutation.endpoint);
         break;
     }
-    return true;
+    return 'sent';
   } catch (error) {
     if (import.meta.env.DEV) {
       console.error(`Failed to process mutation ${mutation.id}:`, error);
     }
-    return false;
+    return axios.isAxiosError(error) && !error.response ? 'offline' : 'rejected';
   }
 }
 
-// Process all queued mutations
 export async function processMutationQueue(): Promise<{
   processed: number;
   failed: number;
+  discarded: number;
 }> {
   const queue = getMutationQueue();
   if (queue.length === 0) {
-    return { processed: 0, failed: 0 };
+    return { processed: 0, failed: 0, discarded: 0 };
   }
 
   let processed = 0;
   let failed = 0;
+  let discarded = 0;
   const MAX_RETRIES = 3;
 
   for (const mutation of queue) {
-    const success = await processMutation(mutation);
+    const outcome = await processMutation(mutation);
 
-    if (success) {
+    if (outcome === 'sent') {
       removeFromMutationQueue(mutation.id);
       processed++;
+    } else if (outcome === 'offline') {
+      failed++;
+      break;
     } else {
-      // Increment retry count
       const retryCount = (mutation.retryCount || 0) + 1;
+      failed++;
       if (retryCount >= MAX_RETRIES) {
-        // Remove after max retries
         removeFromMutationQueue(mutation.id);
-        failed++;
-        if (import.meta.env.DEV) {
-          console.warn(`Mutation ${mutation.id} failed after ${MAX_RETRIES} retries, removing from queue`);
-        }
+        discarded++;
       } else {
-        // Update retry count in queue
         const updatedQueue = getMutationQueue().map((m) =>
           m.id === mutation.id ? { ...m, retryCount } : m
         );
         localStorage.setItem(MUTATION_QUEUE_KEY, JSON.stringify(updatedQueue));
-        failed++;
       }
     }
   }
 
-  // Invalidate queries to refresh data after sync
   if (processed > 0) {
     queryClient.invalidateQueries();
   }
 
-  return { processed, failed };
+  return { processed, failed, discarded };
 }
 
 // Setup online/offline sync listener
@@ -152,10 +153,11 @@ export function setupOfflineSync() {
 
     try {
       const result = await processMutationQueue();
-      if (result.processed > 0 || result.failed > 0) {
-        if (import.meta.env.DEV) {
-          console.log(`Sync complete: ${result.processed} processed, ${result.failed} failed`);
-        }
+      if (result.discarded > 0) {
+        alert(
+          `${result.discarded} change(s) saved while offline were rejected by the server and could not be sent. ` +
+            'Please check your timesheets and re-enter anything missing.'
+        );
       }
     } catch (error) {
       if (import.meta.env.DEV) {

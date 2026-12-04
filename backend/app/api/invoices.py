@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, status
 logger = logging.getLogger(__name__)
 from fastapi.responses import Response
 from sqlmodel import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
@@ -26,6 +27,7 @@ from ..schemas.invoice import (
 )
 from ..schemas.job import JobBrief
 from ..schemas.client import ClientBrief
+from ..services.document_numbers import next_document_number
 from ..services.invoice_pdf import generate_invoice_pdf
 from ..services.job_cost import (  # noqa: F401
     BillingRates,
@@ -46,29 +48,6 @@ router = APIRouter()
 # but the quick quote returns max(rounded_hours, MINIMUM_HOURS) as estimated_hours and
 # the public /quote page renders it raw, so "4.0 hrs" would silently become "4 hrs".
 MINIMUM_HOURS = Decimal("4.0")
-
-
-def _round_hours(hours_worked: Decimal, break_duration: Decimal = Decimal("0"), minimum_hours: Decimal = MINIMUM_HOURS) -> Decimal:
-    """
-    Round raw hours worked to the nearest quarter-hour, subtract break time,
-    and enforce a minimum billable floor.
-
-    Rounding uses float round() at 0.25-hour granularity (scale × 4, round, ÷ 4).
-    Break is subtracted after rounding. Result is floored at minimum_hours.
-
-    Args:
-        hours_worked: Raw hours from the timesheet entry.
-        break_duration: Unpaid break time in hours to subtract after rounding.
-        minimum_hours: Minimum billable floor (default 4.0 hours).
-
-    Returns:
-        Billable hours as a Decimal, >= 0 and >= minimum_hours.
-    """
-    hours_float = float(hours_worked)
-    break_float = float(break_duration)
-    rounded = (round(hours_float * 4) / 4) - break_float
-    billable = Decimal(str(max(rounded, 0)))
-    return max(billable, minimum_hours)
 
 
 def _timesheets_in_period(
@@ -265,32 +244,14 @@ def invoice_to_response(invoice: Invoice, job: Job, client: Client) -> InvoiceRe
 
 
 def generate_invoice_number(session) -> str:
-    """Generate unique invoice number: INV-YYYY-NNNN"""
+    """Generate unique invoice number: INV-YYYY-NNNN, never below the configured start number"""
     from ..models.settings import AppSettings
 
-    year = date.today().year
-    prefix = f"INV-{year}-"
-
-    statement = (
-        select(Invoice)
-        .where(Invoice.invoice_number.startswith(prefix))
-        .order_by(Invoice.invoice_number.desc())
-    )
-    last_invoice = session.exec(statement).first()
-
-    if last_invoice:
-        last_num = int(last_invoice.invoice_number.split("-")[-1])
-        new_num = last_num + 1
-    else:
-        new_num = 1
-
-    # Apply floor from settings
     setting = session.get(AppSettings, "invoice_start_number")
-    if setting:
-        floor_num = int(setting.value)
-        new_num = max(new_num, floor_num)
-
-    return f"{prefix}{new_num:04d}"
+    floor = int(setting.value) if setting else 1
+    return next_document_number(
+        session, Invoice.invoice_number, f"INV-{date.today().year}-", floor
+    )
 
 
 @router.get("/", response_model=list[InvoiceResponse])
@@ -389,27 +350,39 @@ def create_invoice(
             amounts["hst_amount"] = Decimal("0")
         amounts["total"] = amounts["subtotal"] + amounts["hst_amount"]
 
-    inv_number = (data.invoice_number.strip() if data and data.invoice_number else "") or generate_invoice_number(session)
-    existing = session.exec(select(Invoice).where(Invoice.invoice_number == inv_number)).first()
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invoice number {inv_number} is already in use",
+    requested_number = data.invoice_number.strip() if data and data.invoice_number else ""
+    if requested_number:
+        existing = session.exec(select(Invoice).where(Invoice.invoice_number == requested_number)).first()
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invoice number {requested_number} is already in use",
+            )
+
+    # Two invoices created at the same moment can draw the same auto number; the unique
+    # constraint rejects the second, which then retries once with the next number.
+    for attempt in range(2):
+        invoice = Invoice(
+            job_id=job_id,
+            invoice_number=requested_number or generate_invoice_number(session),
+            scope_of_work=data.scope_of_work if data else None,
+            due_date=date.today() + timedelta(days=30),
+            period_start=period_start,
+            period_end=period_end,
+            notes=data.notes if data else "Payment due within 30 days.",
+            **amounts,
         )
-
-    invoice = Invoice(
-        job_id=job_id,
-        invoice_number=inv_number,
-        scope_of_work=data.scope_of_work if data else None,
-        due_date=date.today() + timedelta(days=30),
-        period_start=period_start,
-        period_end=period_end,
-        notes=data.notes if data else "Payment due within 30 days.",
-        **amounts,
-    )
-
-    session.add(invoice)
-    session.commit()
+        session.add(invoice)
+        try:
+            session.commit()
+            break
+        except IntegrityError:
+            session.rollback()
+            if requested_number or attempt == 1:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="That invoice number was just taken. Please try again.",
+                )
     session.refresh(invoice)
 
     return invoice_to_response(invoice, job, job.client)

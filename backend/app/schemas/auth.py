@@ -31,10 +31,9 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=6)
     name: str = Field(..., min_length=1, max_length=100)
-    hourly_rate: float = Field(default=0.0, ge=0)
-    charges_hst: bool = False
-    is_employee: bool = False
-    wants_estimator_access: bool = False
+
+    # Pay rate, HST status and roles are set by a manager or admin after sign-up.
+    # Unknown fields are ignored, so an older client that still sends them cannot set them.
 
 
 class ForgotPasswordRequest(BaseModel):

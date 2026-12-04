@@ -33,8 +33,8 @@ class LoggingMiddleware(BaseHTTPMiddleware):
     """Middleware to log all HTTP requests and responses"""
 
     async def dispatch(self, request: Request, call_next):
-        # Skip logging for health checks and static files
-        if request.url.path in ["/", "/api/health"] or request.url.path.startswith("/uploads"):
+        # Skip logging for health checks
+        if request.url.path in ["/", "/api/health"]:
             return await call_next(request)
 
         # Start timer

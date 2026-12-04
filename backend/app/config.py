@@ -39,7 +39,6 @@ class Settings:
     )
 
     # File uploads
-    UPLOAD_DIR: str = config("UPLOAD_DIR", default="uploads")
     MAX_FILE_SIZE_MB: int = config("MAX_FILE_SIZE_MB", default=10, cast=int)
 
     # Office address for distance calculations
@@ -74,6 +73,11 @@ class Settings:
     PASSWORD_RESET_EXPIRE_MINUTES: int = config(
         "PASSWORD_RESET_EXPIRE_MINUTES", default=15, cast=int
     )
+
+
+    # Rate limits on login, sign-up, password reset and the public quick quote.
+    # Turned off in the test suite, which logs in far more often than a person would.
+    RATE_LIMIT_ENABLED: bool = config("RATE_LIMIT_ENABLED", default=True, cast=bool)
 
 
 settings = Settings()

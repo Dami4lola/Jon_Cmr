@@ -74,7 +74,14 @@ export function Dashboard() {
   // Create timesheet mutation
   const createMutation = useMutation({
     mutationFn: async (data: typeof formData) => {
-      const newTimesheet = await timesheetsApi.create(data);
+      const newTimesheet = await timesheetsApi.createOrQueue(data);
+      if (newTimesheet === null) {
+        const receiptNote = receiptFilesRef.current.length > 0
+          ? ' Receipts need a connection, so add them to this timesheet once you are back online.'
+          : '';
+        alert(`You are offline. This timesheet is saved on this device and will be sent when you reconnect.${receiptNote}`);
+        return null;
+      }
       const filesToUpload = receiptFilesRef.current;
       if (filesToUpload.length > 0) {
         setUploadingReceipts(true);
