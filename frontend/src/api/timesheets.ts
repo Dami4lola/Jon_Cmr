@@ -1,4 +1,5 @@
 import api from './client';
+import { queueMutationIfOffline } from '../lib/queryClient';
 import type {
   PayoutPreview, Timesheet, TimesheetCreate, Receipt, InventoryItem, InventoryItemCreate } from '../types';
 
@@ -21,6 +22,16 @@ export const timesheetsApi = {
   },
 
   create: async (data: TimesheetCreate): Promise<Timesheet> => {
+    const response = await api.post('/timesheets/', data);
+    return response.data;
+  },
+
+  // Returns null when the device is offline and the timesheet was saved locally;
+  // it is sent automatically when the connection comes back.
+  createOrQueue: async (data: TimesheetCreate): Promise<Timesheet | null> => {
+    if (queueMutationIfOffline('/timesheets/', 'POST', data)) {
+      return null;
+    }
     const response = await api.post('/timesheets/', data);
     return response.data;
   },

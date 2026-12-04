@@ -170,13 +170,19 @@ def delete_purchase_item(
     session: DBSession,
     current_user: CurrentUser,
 ):
-    """Delete a purchase item"""
+    """Delete a purchase item (the worker who added it, or a manager)"""
     item = session.get(PurchaseListItem, item_id)
 
     if not item:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Item not found",
+        )
+
+    if not current_user.is_manager and item.added_by_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the person who added this item or a manager can delete it",
         )
 
     session.delete(item)

@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import { inspectionsApi } from '../api/inspections';
 import { formatDate } from '../lib/utils';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 export function ViewInspection() {
   const { id } = useParams<{ id: string }>();
@@ -188,14 +187,14 @@ export function ViewInspection() {
               {inspection.photos.map((photo) => (
                 <a
                   key={photo.id}
-                  href={`${API_URL}${photo.image_path}`}
+                  href={photo.image_url}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block group"
                 >
                   <div className="relative aspect-square rounded-lg overflow-hidden bg-gray-100">
                     <img
-                      src={`${API_URL}${photo.image_path}`}
+                      src={photo.image_url}
                       alt={photo.caption || 'Inspection photo'}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                     />

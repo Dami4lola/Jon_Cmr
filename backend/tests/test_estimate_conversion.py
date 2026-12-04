@@ -70,7 +70,6 @@ class TestIsRedsealEstimate:
 def client():
     import os
     os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production")
-    os.makedirs("uploads", exist_ok=True)
 
     from app.main import app
     from app.api import deps

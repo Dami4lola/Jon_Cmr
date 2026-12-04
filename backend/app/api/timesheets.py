@@ -191,6 +191,29 @@ def mark_timesheet_unpaid(
     return timesheet_to_response(timesheet)
 
 
+def _require_worker_assigned(job: Job, worker: Worker) -> None:
+    """Workers may only file time against jobs they are assigned to."""
+    if not any(assigned.id == worker.id for assigned in job.assigned_workers):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not assigned to this job",
+        )
+
+
+def _load_job_with_workers(session, job_id: int) -> Job:
+    job = session.exec(
+        select(Job)
+        .where(Job.id == job_id)
+        .options(selectinload(Job.assigned_workers), selectinload(Job.client))
+    ).first()
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Job not found",
+        )
+    return job
+
+
 @router.post("/", response_model=TimesheetResponse, status_code=status.HTTP_201_CREATED)
 def create_timesheet(
     data: TimesheetCreate,
@@ -209,27 +232,9 @@ def create_timesheet(
             detail="Worker profile not found",
         )
 
-    # Verify job exists and worker is assigned
-    job = session.exec(
-        select(Job)
-        .where(Job.id == data.job_id)
-        .options(selectinload(Job.assigned_workers), selectinload(Job.client))
-    ).first()
-
-    if not job:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Job not found",
-        )
-
-    # Check if worker is assigned (managers can submit for any job)
+    job = _load_job_with_workers(session, data.job_id)
     if not current_user.is_manager:
-        is_assigned = any(w.id == worker.id for w in job.assigned_workers)
-        if not is_assigned:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You are not assigned to this job",
-            )
+        _require_worker_assigned(job, worker)
 
     # Create timesheet
     timesheet = Timesheet(
@@ -348,6 +353,15 @@ def update_timesheet(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access denied",
             )
+        # The override changes what the worker is paid, so only a manager may set it.
+        if "minimum_hours_override" in update_data:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a manager can change the minimum hours",
+            )
+        new_job_id = update_data.get("job_id")
+        if new_job_id is not None and new_job_id != timesheet.job_id:
+            _require_worker_assigned(_load_job_with_workers(session, new_job_id), worker)
 
     # Update fields
     for key, value in update_data.items():

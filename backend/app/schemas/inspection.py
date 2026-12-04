@@ -53,6 +53,7 @@ class InspectionUpdate(BaseModel):
 class InspectionPhotoResponse(BaseModel):
     """Inspection photo response"""
     id: int
+    inspection_id: int
     image_path: str
     image_url: str
     caption: Optional[str]

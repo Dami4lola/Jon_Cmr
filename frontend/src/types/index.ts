@@ -26,10 +26,6 @@ export interface RegisterData {
   email: string;
   password: string;
   name: string;
-  hourly_rate: number;
-  charges_hst?: boolean;
-  is_employee?: boolean;
-  wants_estimator_access?: boolean;
 }
 
 export interface LoginResponse {
@@ -367,6 +363,7 @@ export interface InspectionPhoto {
   id: number;
   inspection_id: number;
   image_path: string;
+  image_url: string;  // Presigned S3 URL
   caption?: string;
   uploaded_at: string;
 }

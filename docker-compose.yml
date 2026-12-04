@@ -32,8 +32,6 @@ services:
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
       MAPBOX_ACCESS_TOKEN: ${MAPBOX_ACCESS_TOKEN:-}
       COMPANY_CARD_DIGITS: ${COMPANY_CARD_DIGITS:-5564}
-    volumes:
-      - uploads_data:/app/uploads
     ports:
       - "8000:8000"
     depends_on:
@@ -55,4 +53,3 @@ services:
 
 volumes:
   postgres_data:
-  uploads_data:

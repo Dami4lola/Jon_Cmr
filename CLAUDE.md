@@ -22,7 +22,8 @@ Frontend (run from `frontend/`):
 
 ```bash
 npm install
-npm run dev                       # http://localhost:5173, proxies /api and /uploads to :8000
+cp .env.example .env              # VITE_API_URL=http://localhost:8000/api
+npm run dev                       # http://localhost:5173, proxies /api to :8000
 npm run build                     # generate-icons + tsc + vite build
 npm run test:run                  # vitest once; `npm test` for watch mode
 npx vitest run src/components/WorkerPicker.test.tsx   # single test file
@@ -32,6 +33,8 @@ There is no ESLint config file in `frontend/`, so `npm run lint` will not work u
 
 Full stack: `docker compose up --build` (Postgres, API on 8000, nginx frontend on 80).
 
+New sign-ups get the worker role. To reach manager or admin screens locally, promote an account with the SQL in the README's "First admin account" section.
+
 All checks the Stop hook runs (compile, pytest, tsc, vitest), from the repo root: `sh .claude/hooks/check.sh`. The PostToolUse hook also syntax-checks each edited file and rejects Alembic migrations that lack the existence or SQLite guards described below.
 
 ## Architecture
@@ -40,6 +43,7 @@ All checks the Stop hook runs (compile, pytest, tsc, vitest), from the repo root
 
 - `main.py` mounts one router per module in `api/` under `/api/<resource>`. On startup the lifespan runs `create_db_and_tables()` and `seed_roles()`, and starts the APScheduler SMS reminder job only if Twilio is configured.
 - `api/deps.py` is where RBAC lives. Routes take typed dependencies (`CurrentUser`, `CurrentWorker`, `ManagerUser`, `AdminUser`, `EstimatorUser`, `DBSession`) instead of checking roles inline. The roles are worker, estimator (worker plus the estimate calculator), manager and admin; `User.is_manager`, `is_admin` and `can_use_estimator` hold the role logic.
+- `config.py` reads `.env`. `OFFICE_ADDRESS`, `COMPANY_CARD_DIGITS` and `AWS_S3_BUCKET_NAME` have hard-coded defaults that belong to the original business, and the PDF logo is `services/justjon_logo.png`; these matter for the multi-tenancy work.
 - `models/` holds the SQLModel tables, `schemas/` the request and response models, `services/` the business logic, PDFs (ReportLab) and integrations (S3, Resend, Twilio, distance, SerpApi material pricing).
 
 ### The money engine: `services/job_cost.py`
@@ -49,10 +53,10 @@ This is the single source of truth for what a timesheet costs the company (payro
 - Constants live at the top: `HST_RATE` (13%), `MINIMUM_HOURS` (4), `LABOUR_RATE`, `REDSEAL_RATE`, `BILLABLE_KM_RATE`, `KM_RATE_OWN_VEHICLE`. Hours round to the quarter hour, the break is subtracted, then the 4-hour floor applies.
 - Cost and billing differ only in the labour rate (worker's `hourly_rate` vs the billed-out or Red Seal rate), the travel rate, and HST (subcontractor HST on cost vs 13% to the client). Materials pass through at cost on both sides.
 - Invariant: `financials.total_cost - company_materials_cost == payroll.grand_total` for the same timesheets.
-- `Timesheet.calculated_pay` and the old `services/payout.py` are broken legacy. Never use them for a figure.
+- The stored `Timesheet.calculated_pay` column is broken legacy (the old `services/payout.py` that wrote it is gone). Never read it for a figure. The `calculated_pay` field in the timesheet response schema keeps the name because the frontend reads it, but it is computed by `job_cost`.
 - The characterization tests (`tests/test_invoice_characterization.py`, `tests/test_payroll_characterization.py`) pin current outputs. If a change to pricing is intentional, re-baseline them in the same commit.
 
-Invoices auto-number as `INV-YYYY-NNNN`, and a job can have several invoices (progress billing, invoice periods).
+Invoices auto-number as `INV-YYYY-NNNN` and estimates as `EST-YYYY-NNNN` through `services/document_numbers.py`; the invoice start number is a manager setting (`/api/settings/invoice-start-number`). A job can have several invoices (progress billing, invoice periods).
 
 ### Estimates
 
@@ -85,6 +89,7 @@ Production is Postgres (Railway). Local dev and tests use SQLite; `tests/conftes
 
 - `OBATEK_DEVELOPER_GUIDE.md`: data model, endpoint list, auth flow. Its payout section predates `job_cost.py`; trust the code.
 - `ESTIMATOR_FEATURE_SPEC.md`: estimator pricing rules and known placeholder values.
+- `MULTI_TENANCY_PLAN.md`: the phased move to a shared, multi-company database on a new Railway project. Steps that touch a live database are marked [NIGHT] and run only when no one is online.
 
 ## Lessons
 
