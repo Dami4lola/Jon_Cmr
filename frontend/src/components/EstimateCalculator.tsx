@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { estimatesApi } from '../api/estimates';
+import { estimatesApi, type EstimatePdfVersion } from '../api/estimates';
 import { clientsApi, type ClientCreate } from '../api/clients';
 import { blankIfZero, formatCurrency, nextAutoFilledAddress, shouldLookupDistance } from '../lib/utils';
 import type { Estimate, EstimatePayload, EstimatePhaseKey, MaterialSearchResult, ScaffoldingComponentKey } from '../types';
@@ -637,10 +637,10 @@ export function EstimateCalculator({
     },
   });
 
-  const handleDownloadPdf = async (customer: boolean) => {
+  const handleDownloadPdf = async (version: EstimatePdfVersion) => {
     if (!estimateId || !estimateNumber) return;
     try {
-      await estimatesApi.downloadPdfToFile(estimateId, estimateNumber, customer);
+      await estimatesApi.downloadPdfToFile(estimateId, estimateNumber, version);
     } catch {
       alert('Failed to download PDF');
     }
@@ -1283,7 +1283,7 @@ export function EstimateCalculator({
           <>
             <button
               type="button"
-              onClick={() => handleDownloadPdf(false)}
+              onClick={() => handleDownloadPdf('full')}
               className="px-3 py-1.5 border border-obatek text-obatek rounded-lg text-xs font-medium hover:bg-obatek/10"
               title="Full detail, including the hour and cost breakdown - for internal use"
             >
@@ -1291,11 +1291,19 @@ export function EstimateCalculator({
             </button>
             <button
               type="button"
-              onClick={() => handleDownloadPdf(true)}
+              onClick={() => handleDownloadPdf('customer')}
               className="px-3 py-1.5 border border-obatek text-obatek rounded-lg text-xs font-medium hover:bg-obatek/10"
               title="Client quote PDF: scope and totals only, no cost breakdown"
             >
               Download PDF (Customer Copy)
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDownloadPdf('detailed')}
+              className="px-3 py-1.5 border border-obatek text-obatek rounded-lg text-xs font-medium hover:bg-obatek/10"
+              title="Client quote PDF with every charge line itemized, no hour breakdown"
+            >
+              Download PDF (Detailed)
             </button>
           </>
         )}

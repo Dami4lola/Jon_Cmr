@@ -33,7 +33,7 @@ from ..models.estimate import EstimateStatus
 from ..services.distance import calculate_distance
 from ..services.document_numbers import next_document_number
 from ..services.material_pricing import search_materials
-from ..services.estimate_pdf import generate_estimate_pdf
+from ..services.estimate_pdf import EstimatePdfVersion, generate_estimate_pdf
 from ..services.job_prep import job_details_from_estimate
 from ..schemas.job import JobBrief, JobResponse
 from ..schemas.client import ClientBrief
@@ -1095,19 +1095,24 @@ def download_estimate_pdf(
     session: DBSession,
     current_user: EstimatorUser,
     inline: bool = False,
+    version: EstimatePdfVersion | None = None,
     customer: bool = False,
 ):
-    """Manager-only: download the estimate as a PDF. customer=true omits the
-    internal Preplanning/Build/Finishing hour breakdown - the version meant to
-    actually be sent to the client."""
+    """Download the estimate as a PDF in the full, customer or detailed version.
+
+    customer=true is the older way to ask for the customer version. It still works
+    because installed PWAs can run a cached frontend that sends it.
+    """
     estimate = _load_estimate(session, estimate_id)
     if not estimate:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Estimate not found")
 
-    pdf_content = generate_estimate_pdf(estimate, customer_copy=customer)
+    if version is None:
+        version = EstimatePdfVersion.CUSTOMER if customer else EstimatePdfVersion.FULL
+    pdf_content = generate_estimate_pdf(estimate, version)
 
     disposition = "inline" if inline else "attachment"
-    suffix = "_Customer" if customer else ""
+    suffix = "" if version == EstimatePdfVersion.FULL else f"_{version.value.title()}"
     filename = f"Estimate_{estimate.estimate_number}{suffix}.pdf"
 
     return Response(

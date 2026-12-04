@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { EstimateCalculator, type CalculatorDraft } from '../components/EstimateCalculator';
 import { ConvertEstimateDialog } from '../components/ConvertEstimateDialog';
-import { estimatesApi } from '../api/estimates';
+import { estimatesApi, type EstimatePdfVersion } from '../api/estimates';
 import { clientsApi, type ClientCreate } from '../api/clients';
 import { useAuthStore } from '../store/authStore';
 import { formatCurrency, formatDate } from '../lib/utils';
@@ -90,9 +90,9 @@ export function AdminEstimate() {
     onError: () => alert('Failed to duplicate estimate'),
   });
 
-  const handleDownload = async (estimate: { id: number; estimate_number: string }, customer: boolean) => {
+  const handleDownload = async (estimate: { id: number; estimate_number: string }, version: EstimatePdfVersion) => {
     try {
-      await estimatesApi.downloadPdfToFile(estimate.id, estimate.estimate_number, customer);
+      await estimatesApi.downloadPdfToFile(estimate.id, estimate.estimate_number, version);
     } catch {
       alert('Failed to download PDF');
     }
@@ -426,18 +426,25 @@ export function AdminEstimate() {
                           <span className="text-xs text-gray-500">Job #{e.job_id}</span>
                         )}
                         <button
-                          onClick={() => handleDownload(e, false)}
+                          onClick={() => handleDownload(e, 'full')}
                           className="text-obatek hover:text-obatek-dark transition-colors text-xs font-medium"
                           title="Download full PDF (internal use, includes the hour and cost breakdown)"
                         >
                           Full
                         </button>
                         <button
-                          onClick={() => handleDownload(e, true)}
+                          onClick={() => handleDownload(e, 'customer')}
                           className="text-obatek hover:text-obatek-dark transition-colors text-xs font-medium"
                           title="Client quote PDF: scope and totals only, no cost breakdown"
                         >
                           Customer
+                        </button>
+                        <button
+                          onClick={() => handleDownload(e, 'detailed')}
+                          className="text-obatek hover:text-obatek-dark transition-colors text-xs font-medium"
+                          title="Client quote PDF with every charge line itemized, no hour breakdown"
+                        >
+                          Detailed
                         </button>
                         <button
                           onClick={() => duplicateMutation.mutate(e.id)}

@@ -335,6 +335,30 @@ class TestEstimateApi:
         assert pdf_resp.content[:4] == b"%PDF"
         assert "_Customer.pdf" in pdf_resp.headers["content-disposition"]
 
+    def test_detailed_pdf_download(self, client):
+        create_resp = client.post("/api/estimates/", json=MINIMAL_PAYLOAD)
+        estimate_id = create_resp.json()["id"]
+        pdf_resp = client.get(f"/api/estimates/{estimate_id}/pdf", params={"version": "detailed"})
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.content[:4] == b"%PDF"
+        assert "_Detailed.pdf" in pdf_resp.headers["content-disposition"]
+
+    def test_version_takes_precedence_over_legacy_customer_flag(self, client):
+        create_resp = client.post("/api/estimates/", json=MINIMAL_PAYLOAD)
+        estimate_id = create_resp.json()["id"]
+        pdf_resp = client.get(
+            f"/api/estimates/{estimate_id}/pdf", params={"version": "full", "customer": True}
+        )
+        assert pdf_resp.status_code == 200
+        assert 'filename="Estimate_' in pdf_resp.headers["content-disposition"]
+        assert "_Customer" not in pdf_resp.headers["content-disposition"]
+
+    def test_unknown_pdf_version_is_rejected(self, client):
+        create_resp = client.post("/api/estimates/", json=MINIMAL_PAYLOAD)
+        estimate_id = create_resp.json()["id"]
+        pdf_resp = client.get(f"/api/estimates/{estimate_id}/pdf", params={"version": "summary"})
+        assert pdf_resp.status_code == 422
+
     def test_delete(self, client):
         create_resp = client.post("/api/estimates/", json=MINIMAL_PAYLOAD)
         estimate_id = create_resp.json()["id"]

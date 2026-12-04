@@ -62,6 +62,16 @@ export function estimateToPayload(estimate: Estimate): EstimatePayload {
   };
 }
 
+// full: internal, with the hour breakdown. customer: subtotal, HST and total only.
+// detailed: the client's itemized Work Estimate, every charge line and no hours.
+export type EstimatePdfVersion = 'full' | 'customer' | 'detailed';
+
+const PDF_FILENAME_SUFFIX: Record<EstimatePdfVersion, string> = {
+  full: '',
+  customer: '-Customer',
+  detailed: '-Detailed',
+};
+
 export const estimatesApi = {
   // Public - no auth required. Powers the customer-facing quick estimate form.
   listJobTypes: async (): Promise<JobTypeOption[]> => {
@@ -143,14 +153,14 @@ export const estimatesApi = {
     await api.delete(`/estimates/${id}`);
   },
 
-  downloadPdf: async (id: number, customer = false): Promise<Blob> => {
-    const response = await api.get(`/estimates/${id}/pdf`, { params: { customer }, responseType: 'blob' });
+  downloadPdf: async (id: number, version: EstimatePdfVersion = 'full'): Promise<Blob> => {
+    const response = await api.get(`/estimates/${id}/pdf`, { params: { version }, responseType: 'blob' });
     return response.data;
   },
 
-  downloadPdfToFile: async (id: number, estimateNumber: string, customer = false): Promise<void> => {
-    const blob = await estimatesApi.downloadPdf(id, customer);
-    const filename = customer ? `Estimate-${estimateNumber}-Customer.pdf` : `Estimate-${estimateNumber}.pdf`;
+  downloadPdfToFile: async (id: number, estimateNumber: string, version: EstimatePdfVersion = 'full'): Promise<void> => {
+    const blob = await estimatesApi.downloadPdf(id, version);
+    const filename = `Estimate-${estimateNumber}${PDF_FILENAME_SUFFIX[version]}.pdf`;
 
     if ('showSaveFilePicker' in window) {
       try {
