@@ -66,7 +66,7 @@ class InspectionPhoto(SQLModel, table=True):
     inspection_id: int = Field(foreign_key="job_inspection.id", index=True)
 
     # File info
-    image_path: str
+    public_url: str
     caption: str | None = Field(default=None, max_length=200)
 
     # Timestamps

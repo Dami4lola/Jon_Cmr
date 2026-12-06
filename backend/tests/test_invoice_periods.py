@@ -331,8 +331,8 @@ class TestListJobInvoices:
 class TestSchema:
     def test_job_id_index_is_not_unique(self):
         """
-        Nothing in this suite runs alembic - tests go straight to create_all - so this is
-        the only automated check that the one-invoice-per-job rule is gone from the model.
+        Tests build their tables with create_all, so this pins the one-invoice-per-job rule
+        being gone from the model itself; test_migrations covers the migrated schema.
         """
         from app.models import Invoice
 

@@ -41,8 +41,8 @@ def photo_to_response(photo: InspectionPhoto) -> InspectionPhotoResponse:
     return InspectionPhotoResponse(
         id=photo.id,
         inspection_id=photo.inspection_id,
-        image_path=photo.image_path,
-        image_url=generate_presigned_url(photo.image_path),
+        public_url=photo.public_url,
+        image_url=generate_presigned_url(photo.public_url),
         caption=photo.caption,
         uploaded_at=photo.uploaded_at,
     )
@@ -344,7 +344,7 @@ def upload_inspection_photos(
             content_type=file.content_type,
             prefix=f"inspections/{inspection.job_id}/{inspection.type}",
         )
-        photo = InspectionPhoto(inspection_id=inspection_id, image_path=public_url)
+        photo = InspectionPhoto(inspection_id=inspection_id, public_url=public_url)
         session.add(photo)
         photos.append(photo)
 
@@ -384,7 +384,7 @@ def delete_inspection_photo(
     """Delete an inspection photo"""
     photo = _get_photo_with_access(session, photo_id, current_user)
 
-    _delete_photo_file(photo.image_path)
+    _delete_photo_file(photo.public_url)
 
     session.delete(photo)
     session.commit()

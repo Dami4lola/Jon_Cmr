@@ -362,7 +362,7 @@ export interface JobInspection {
 export interface InspectionPhoto {
   id: number;
   inspection_id: number;
-  image_path: string;
+  public_url: string;
   image_url: string;  // Presigned S3 URL
   caption?: string;
   uploaded_at: string;

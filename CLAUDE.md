@@ -11,9 +11,8 @@ Backend (run from `backend/`, Python 3.11):
 ```bash
 pip install -r requirements.txt
 cp .env.example .env              # SECRET_KEY is required; it has no default
-./scripts/dev-db.sh               # fresh local DB: create_all + alembic stamp head
+./scripts/dev-db.sh               # create or update the local DB (alembic upgrade head)
 uvicorn app.main:app --reload     # http://localhost:8000, Swagger at /docs
-alembic upgrade head              # only for applying new migrations to an existing DB
 pytest                            # all tests (SQLite, no external services)
 pytest tests/test_job_cost.py::test_name   # single test
 ```
@@ -35,13 +34,13 @@ Full stack: `docker compose up --build` (Postgres, API on 8000, nginx frontend o
 
 New sign-ups get the worker role. To reach manager or admin screens locally, promote an account with the SQL in the README's "First admin account" section.
 
-All checks the Stop hook runs (compile, pytest, tsc, vitest), from the repo root: `sh .claude/hooks/check.sh`. The PostToolUse hook also syntax-checks each edited file and rejects Alembic migrations that lack the existence or SQLite guards described below.
+All checks the Stop hook runs (compile, pytest, tsc, vitest), from the repo root: `sh .claude/hooks/check.sh`. The PostToolUse hook also syntax-checks each edited file and rejects Alembic migrations that change a column type without the SQLite guard described below.
 
 ## Architecture
 
 ### Backend (`backend/app/`)
 
-- `main.py` mounts one router per module in `api/` under `/api/<resource>`. On startup the lifespan runs `create_db_and_tables()` and `seed_roles()`, and starts the APScheduler SMS reminder job only if Twilio is configured.
+- `main.py` mounts one router per module in `api/` under `/api/<resource>`. On startup the lifespan runs `seed_roles()` (tables come from `alembic upgrade head` in `start.sh`), and starts the APScheduler SMS reminder job only if Twilio is configured.
 - `api/deps.py` is where RBAC lives. Routes take typed dependencies (`CurrentUser`, `CurrentWorker`, `ManagerUser`, `AdminUser`, `EstimatorUser`, `DBSession`) instead of checking roles inline. The roles are worker, estimator (worker plus the estimate calculator), manager and admin; `User.is_manager`, `is_admin` and `can_use_estimator` hold the role logic.
 - `config.py` reads `.env`. `OFFICE_ADDRESS`, `COMPANY_CARD_DIGITS` and `AWS_S3_BUCKET_NAME` have hard-coded defaults that belong to the original business, and the PDF logo is `services/justjon_logo.png`; these matter for the multi-tenancy work.
 - `models/` holds the SQLModel tables, `schemas/` the request and response models, `services/` the business logic, PDFs (ReportLab) and integrations (S3, Resend, Twilio, distance, SerpApi material pricing).
@@ -70,18 +69,17 @@ Invoices auto-number as `INV-YYYY-NNNN` and estimates as `EST-YYYY-NNNN` through
 
 Production is Postgres (Railway). Local dev and tests use SQLite; `tests/conftest.py` sets `SECRET_KEY` and a SQLite `DATABASE_URL` before importing the app.
 
-`start.sh` runs `SQLModel.metadata.create_all()` before `alembic upgrade head`, and stamps head on a fresh database. So:
+Alembic alone builds the database: `start.sh` (and the `Procfile`) run `alembic upgrade head`, then start uvicorn. The history starts at `alembic/versions/0100_baseline.py`; the old `0001`-`0027` live in `alembic/legacy/` for reference and are not loaded. On this branch:
 
-- Every migration `upgrade()` must check `inspector.get_table_names()` / `inspector.get_columns()` before `op.create_table()` / `op.add_column()`, or the deploy fails with DuplicateTable/DuplicateColumn.
-- Guard `op.alter_column(type_=...)` with `conn.dialect.name != "sqlite"` (see `0025`). SQLite also doesn't enforce numeric precision, so a passing test doesn't prove Postgres will accept the value.
-- Never run `alembic upgrade head` on an empty database. Migrations 0002-0013 and 0016 predate the guard rule; use `scripts/dev-db.sh`.
-- The `Procfile` skips migrations; production must run `start.sh`.
+- New migrations go after `0100_baseline` and need no existence checks. `tests/test_migrations.py` fails if the migrated schema drifts from the models, so add a migration in the same commit as any model change.
+- Guard `op.alter_column(type_=...)` with `conn.dialect.name != "sqlite"` (see `alembic/legacy/0025`). SQLite also doesn't enforce numeric precision, so a passing test doesn't prove Postgres will accept the value.
+- This history doesn't connect to the live Railway database, which is at legacy revision `0027`. Never deploy this branch to it; the live app ships from `tester`.
 
 ### Frontend (`frontend/src/`)
 
 - `api/` has a typed module per resource on top of the shared axios instance in `api/client.ts` (bearer token, 401 handling, user-facing error messages). `VITE_API_URL` is read at build time.
 - `store/authStore.ts` (Zustand) holds the user and the role checks (`isManager()`, `isAdmin()`, `isEstimator()`). `components/layout/ProtectedRoute.tsx` gates routes with the `requireManager`, `requireAdmin` and `requireEstimator` props in `App.tsx`. The backend enforces the same roles independently.
-- `lib/queryClient.ts`: TanStack Query in `offlineFirst` mode, persisted to localStorage (`obatek-query-cache`). It also has a manual offline mutation queue (`queueMutationIfOffline`, replayed on the `online` event, at most 3 retries).
+- `lib/queryClient.ts`: TanStack Query in `offlineFirst` mode, persisted to localStorage (`obatek-query-cache`). It also has an offline timesheet queue in localStorage (`obatek-mutation-queue`). Inspections and their photos are queued in IndexedDB by `lib/offlineInspections.ts`. Both are sent when the signal returns, every minute while online, and after login. Anything the server refuses stays on the device with the reason until the worker sends it again or deletes it; nothing saved offline is dropped automatically.
 - `vite.config.ts` configures the Workbox PWA. API responses are cached NetworkFirst in `api-cache-vN`; bump the version when worker-facing figures change, so the cache can't serve stale pay offline.
 - Pages live in `pages/` (there is no `features/` folder). The `@` alias points to `src/`.
 

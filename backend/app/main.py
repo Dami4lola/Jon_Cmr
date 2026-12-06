@@ -9,7 +9,6 @@ from slowapi.errors import RateLimitExceeded
 from contextlib import asynccontextmanager
 
 from .config import settings
-from .database import create_db_and_tables
 from .seed import seed_roles
 from .middleware import LoggingMiddleware, register_exception_handlers
 from .rate_limit import limiter
@@ -23,8 +22,7 @@ from .api import auth, jobs, timesheets, invoices, purchases, inspections, worke
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown events"""
-    # Startup: create tables and seed data
-    create_db_and_tables()
+    # Tables come from `alembic upgrade head` in start.sh, which runs before the app starts.
     seed_roles()
 
     # Log bcrypt version for debugging password issues

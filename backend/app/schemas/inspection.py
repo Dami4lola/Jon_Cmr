@@ -54,7 +54,7 @@ class InspectionPhotoResponse(BaseModel):
     """Inspection photo response"""
     id: int
     inspection_id: int
-    image_path: str
+    public_url: str
     image_url: str
     caption: Optional[str]
     uploaded_at: datetime

@@ -73,13 +73,13 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # then set SECRET_KEY at minimum
-./scripts/dev-db.sh             # create tables and stamp migrations
+./scripts/dev-db.sh             # create or update the database (alembic upgrade head)
 uvicorn app.main:app --reload
 ```
 
 The API runs at `http://localhost:8000`, with interactive docs at `http://localhost:8000/docs`.
 
-Use `scripts/dev-db.sh` on an empty database, not `alembic upgrade head`. Some early migrations fail with "duplicate column" on a fresh database. The script does what `start.sh` does in production: it creates the tables, then stamps the migrations as applied. Use `alembic upgrade head` only to apply new migrations to an existing database.
+`scripts/dev-db.sh` does what `start.sh` does in production: it runs `alembic upgrade head`, which builds an empty database from the baseline migration or brings an existing one up to date.
 
 ### Frontend
 
@@ -152,7 +152,7 @@ The backend tests use SQLite and need no external services.
 
 ## Deployment
 
-- **Backend**: deployed on Railway with Postgres. The backend `Dockerfile` runs `start.sh`, which creates any missing tables, runs `alembic upgrade head` and then starts uvicorn on `$PORT`. The `Procfile` only starts uvicorn and skips migrations, so make sure your host runs `start.sh`.
+- **Backend**: deployed on Railway with Postgres. The backend `Dockerfile` and `Procfile` both run `start.sh`, which runs `alembic upgrade head` and then starts uvicorn on `$PORT`.
 - **Frontend**: deployed on Vercel (`vercel.json`), or with the frontend `Dockerfile`, which serves the build through nginx.
 
 ### Writing migrations

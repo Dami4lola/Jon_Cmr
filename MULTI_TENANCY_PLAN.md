@@ -17,7 +17,7 @@ Decided:
 | Phase | What | State |
 |---|---|---|
 | 1 | Fix the review findings | Done: commit `37eb62d` on `tester`. No schema change, so it can deploy any time. |
-| 2 | Clean migration starting point for the new database | Not started |
+| 2 | Clean migration starting point for the new database | Done on the `multitenancy` branch. Never deploy that branch to the live Railway: its migration history doesn't include the live database's revision `0027`. The live app keeps shipping from `tester`. |
 | 3 | Multi-tenancy in the code | Not started |
 | 4 | New Railway project and moving Just Jon in | Not started; the cutover is **[NIGHT]** |
 
@@ -33,6 +33,10 @@ The new database starts empty, and Just Jon's data arrives through an import scr
 - Update CLAUDE.md and agents.md: the create-tables-first, stamp-head and "never upgrade an empty DB" rules go away. The SQLite guard rule stays.
 
 This only affects the new database, so nothing runs at night here.
+
+`tests/test_migrations.py` migrates an empty database and fails if the result differs from the models.
+
+The baseline matches the models, not necessarily the live database. On the live database, `create_all` built most tables before the guarded migrations ran, so some `ON DELETE CASCADE` rules from the legacy migrations (for example, receipts and estimate lines) may or may not be there. The ORM deletes those child rows itself, so the app doesn't depend on them. The Phase 4 rehearsal compares the two schemas.
 
 ---
 
@@ -145,6 +149,7 @@ Each company works at `{slug}.obatek.net`. The subdomain sets the branding and t
    - It copies every table with its IDs kept and `company_id = 1`, maps `inspection_photo.image_path` to `public_url`, and resets the ID sequences.
    - `--dry-run` prints row counts per table.
 5. Rehearse the import on a local copy restored from a `pg_dump` of production:
+   - Compare `pg_dump --schema-only` of the live database with the new one. Every live column must have a home in the new schema (or be knowingly dropped) before the import script is trusted.
    - Row counts must match table by table.
    - Payroll preview, invoice preview and Job Financials totals for two past periods must match the old app to the cent.
 6. Confirm the old production database is at Alembic head `0027` (`alembic current`).

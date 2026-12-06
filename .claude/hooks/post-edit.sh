@@ -11,13 +11,8 @@ else
   PY=python3
 fi
 
-# create_all() runs before alembic on deploy, so unguarded creates fail with DuplicateTable/DuplicateColumn,
-# and SQLite (local dev and tests) cannot ALTER COLUMN ... TYPE.
+# SQLite (local dev and tests) cannot ALTER COLUMN ... TYPE.
 check_migration() {
-  if grep -qE 'op\.(create_table|add_column)' "$file" && ! grep -qE 'get_table_names|get_columns' "$file"; then
-    echo "Migration $file calls op.create_table/op.add_column without an inspector.get_table_names()/get_columns() existence check. start.sh runs create_all() first, so this fails on deploy." >&2
-    return 1
-  fi
   if grep -q 'alter_column' "$file" && grep -q 'type_=' "$file" && ! grep -q 'dialect.name' "$file"; then
     echo "Migration $file changes a column type without a conn.dialect.name != \"sqlite\" guard (see 0025)." >&2
     return 1

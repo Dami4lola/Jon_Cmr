@@ -2,7 +2,7 @@
 Database configuration with SQLModel
 """
 import logging
-from sqlmodel import SQLModel, Session, create_engine
+from sqlmodel import Session, create_engine
 from typing import Generator
 
 logger = logging.getLogger(__name__)
@@ -19,11 +19,6 @@ engine = create_engine(
     connect_args=connect_args,
     echo=False,  # Set to True for SQL debugging
 )
-
-
-def create_db_and_tables():
-    """Create all database tables"""
-    SQLModel.metadata.create_all(engine)
 
 
 def get_session() -> Generator[Session, None, None]:
