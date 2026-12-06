@@ -88,14 +88,18 @@ def seed(owner_url) -> None:
 
 
 @pytest.fixture(scope="module")
-def app_engine():
+def owner_url():
+    return make_url(TEST_POSTGRES_URL).set(database=TEST_DATABASE)
+
+
+@pytest.fixture(scope="module")
+def app_engine(owner_url):
     server = make_url(TEST_POSTGRES_URL)
     admin = create_engine(server, isolation_level="AUTOCOMMIT")
     with admin.connect() as connection:
         connection.execute(text(f"DROP DATABASE IF EXISTS {TEST_DATABASE} WITH (FORCE)"))
         connection.execute(text(f"CREATE DATABASE {TEST_DATABASE}"))
 
-    owner_url = server.set(database=TEST_DATABASE)
     migrate(owner_url)
     seed(owner_url)
     with admin.connect() as connection:
@@ -409,3 +413,56 @@ class TestTransactions:
             scope_to_company(session, BRAVO)
 
             assert [job.title for job in session.exec(select(Job)).all()] == ["bravo job"]
+
+
+class TestLinksStayInsideOneCompany:
+    """
+    A foreign key is checked without row-level security, so only the company-wide
+    foreign keys from 0103 stop a row from pointing at another company's row.
+    """
+
+    def ids_in(self, connection, company_id, table):
+        act_for(connection, company_id)
+        return connection.execute(text(f'SELECT id FROM "{table}"')).scalar_one()
+
+    def test_every_link_between_company_tables_includes_the_company(self, db):
+        rows = db.execute(text("""
+            WITH company_tables AS (
+              SELECT c.oid FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+              WHERE a.attname = 'company_id' AND c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+            )
+            SELECT f.conrelid::regclass::text, a.attname,
+                   EXISTS (
+                     SELECT 1 FROM pg_constraint g
+                     WHERE g.contype = 'f' AND g.conrelid = f.conrelid AND g.confrelid = f.confrelid
+                       AND array_length(g.conkey, 1) = 2
+                       AND g.conkey[2] = f.conkey[1]
+                       AND (SELECT attname FROM pg_attribute WHERE attrelid = g.conrelid AND attnum = g.conkey[1]) = 'company_id'
+                   )
+            FROM pg_constraint f
+            JOIN pg_attribute a ON a.attrelid = f.conrelid AND a.attnum = f.conkey[1]
+            WHERE f.contype = 'f' AND array_length(f.conkey, 1) = 1 AND a.attname <> 'company_id'
+              AND f.conrelid IN (SELECT oid FROM company_tables) AND f.confrelid IN (SELECT oid FROM company_tables)
+        """)).all()
+
+        missing = [f"{table}.{column}" for table, column, covered in rows if not covered]
+
+        assert len(rows) >= 28
+        assert missing == [], "add a (company_id, column) foreign key, as in 0103"
+
+    def test_the_app_cannot_point_its_job_at_another_companys_client(self, db):
+        bravo_client = self.ids_in(db, BRAVO, "client")
+        act_for(db, ALPHA)
+
+        assert refused(db, "UPDATE job SET client_id = :client", client=bravo_client)
+
+    def test_not_even_the_database_owner_can(self, owner_url):
+        with create_engine(owner_url).connect() as owner:
+            assert refused(owner, """
+                UPDATE job SET client_id = (SELECT id FROM client WHERE company_id = :b) WHERE company_id = :a
+            """, a=ALPHA, b=BRAVO)
+
+    def test_links_inside_the_company_still_work(self, db):
+        alpha_client = self.ids_in(db, ALPHA, "client")
+
+        assert not refused(db, "UPDATE job SET client_id = :client", client=alpha_client)

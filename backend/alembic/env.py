@@ -28,12 +28,23 @@ if config.config_file_name is not None:
 target_metadata = SQLModel.metadata
 
 
+def include_object(obj, name, type_, reflected, compare_to) -> bool:
+    """
+    Leaves out the Postgres-only constraints from 0103 that keep links inside one company:
+    the models declare the plain one-column foreign keys, and these sit alongside them.
+    """
+    if type_ in ("foreign_key_constraint", "unique_constraint") and name:
+        return not (name.endswith("_same_company") or name.endswith("_company_id_id"))
+    return True
+
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -43,7 +54,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_on(connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(connection=connection, target_metadata=target_metadata, include_object=include_object)
     with context.begin_transaction():
         context.run_migrations()
 
