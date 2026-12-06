@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { queryClient, syncOfflineWork } from '../lib/queryClient';
 import { clearAllEstimateDrafts } from '../lib/estimateDraft';
+import { onSessionEnded } from '../api/client';
+import { clearTokens, resetActivity, storeTokens } from '../lib/session';
 import type { User } from '../types';
 
 interface AuthState {
@@ -16,8 +18,9 @@ interface AuthState {
   hasRole: (role: string) => boolean;
 
   // Actions
-  login: (token: string, user: User) => void;
+  login: (token: string, user: User, refreshToken?: string) => void;
   logout: () => void;
+  endSession: () => void;
   updateUser: (user: User) => void;
 }
 
@@ -52,16 +55,26 @@ export const useAuthStore = create<AuthState>()(
         return user.roles.includes(role);
       },
 
-      login: (token, user) => {
-        localStorage.setItem('access_token', token);
+      login: (token, user, refreshToken) => {
+        storeTokens(token, refreshToken);
+        resetActivity();
         set({ token, user, isAuthenticated: true });
         syncOfflineWork();
       },
 
+      // The person chose to sign out, so their unsent estimate drafts go too.
       logout: () => {
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('obatek-query-cache');
         clearAllEstimateDrafts();
+        get().endSession();
+      },
+
+      // Signed out by the idle timer or an expired session: everything saved on the
+      // device is kept for when they sign back in (estimate drafts are per user, and the
+      // offline timesheet and inspection queues are never touched). Only the cached
+      // screens go, so the next person on a shared phone sees nothing.
+      endSession: () => {
+        clearTokens();
+        localStorage.removeItem('obatek-query-cache');
         queryClient.clear();
         set({ token: null, user: null, isAuthenticated: false });
       },
@@ -80,3 +93,10 @@ export const useAuthStore = create<AuthState>()(
     }
   )
 );
+
+onSessionEnded(() => {
+  useAuthStore.getState().endSession();
+  if (window.location.pathname !== '/login') {
+    window.location.href = '/login?reason=expired';
+  }
+});

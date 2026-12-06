@@ -70,7 +70,7 @@ describe('inspections saved offline', () => {
     const submission = await submitInspection(7, 'pre', inspectionData, [photo('front.jpg', 'a'), photo('back.jpg', 'b')]);
 
     expect(submission).toEqual({ status: 'sent', inspectionId: 41 });
-    expect(inspectionsApiMock.create).toHaveBeenCalledWith(7, 'pre', inspectionData);
+    expect(inspectionsApiMock.create).toHaveBeenCalledWith(7, 'pre', inspectionData, { background: true });
     expect(await uploadedPhotoNames()).toEqual([['front.jpg'], ['back.jpg']]);
     expect(await listPendingInspectionSummaries()).toEqual([]);
   });
@@ -125,7 +125,7 @@ describe('inspections saved offline', () => {
     inspectionsApiMock.uploadPhotos.mockResolvedValue([]);
 
     expect(await sendPendingInspections()).toEqual({ sent: 1, rejected: 0 });
-    expect(inspectionsApiMock.uploadPhotos).toHaveBeenCalledWith(44, expect.any(Array));
+    expect(inspectionsApiMock.uploadPhotos).toHaveBeenCalledWith(44, expect.any(Array), { background: true });
   });
 
   it('keeps an inspection the server refuses, with the reason, instead of deleting it', async () => {

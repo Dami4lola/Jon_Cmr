@@ -1,4 +1,16 @@
-import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+import axios, { AxiosError, AxiosRequestConfig, InternalAxiosRequestConfig } from 'axios';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    // Set on requests that send work saved on the device. If the session can't be
+    // renewed they leave the page alone: the work stays queued for after sign-in, and a
+    // background sync must never yank someone off a half-filled form.
+    background?: boolean;
+  }
+}
+
+export const BACKGROUND: AxiosRequestConfig = { background: true };
+import { ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY, lastActivityAt, storeTokens } from '../lib/session';
 
 // Helper to display error messages (can be integrated with toast notifications)
 export function displayApiError(error: any) {
@@ -109,7 +121,7 @@ const api = axios.create({
 // Request interceptor - add auth token
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    const token = localStorage.getItem('access_token');
+    const token = localStorage.getItem(ACCESS_TOKEN_KEY);
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -118,28 +130,78 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response interceptor - handle errors and logging
+type RetriableRequest = InternalAxiosRequestConfig & { _retriedAfterRefresh?: boolean };
+
+// Wrong-password and refresh failures are answers in themselves, not an expired session.
+const SESSION_ENDPOINTS = ['/auth/login', '/auth/refresh', '/auth/register'];
+
+let sessionEndedHandler: (() => void) | null = null;
+
+// The auth store registers this; importing it here would make an import cycle.
+export function onSessionEnded(handler: () => void) {
+  sessionEndedHandler = handler;
+}
+
+async function requestNewAccessToken(): Promise<string | null> {
+  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  if (!refreshToken) return null;
+  try {
+    const response = await axios.post(
+      `${API_URL}/auth/refresh`,
+      { refresh_token: refreshToken, last_activity_at: new Date(lastActivityAt()).toISOString() },
+      { timeout: 30000 }
+    );
+    storeTokens(response.data.access_token, response.data.refresh_token);
+    return response.data.access_token;
+  } catch (error) {
+    // A refusal means the session is over. No signal or a server error says nothing
+    // about the session, so it is kept and the caller retries later.
+    if (axios.isAxiosError(error) && error.response && error.response.status < 500) return null;
+    throw error;
+  }
+}
+
+let refreshInFlight: Promise<string | null> | null = null;
+
+// Several requests can expire together; they share one refresh, since a refresh token
+// may only be exchanged once.
+export function refreshAccessToken(): Promise<string | null> {
+  refreshInFlight ??= requestNewAccessToken().finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
+async function retryAfterRefresh(error: AxiosError<ApiError>) {
+  const request = error.config as RetriableRequest | undefined;
+  const isSessionEndpoint = SESSION_ENDPOINTS.some((path) => request?.url?.endsWith(path));
+  if (!request || isSessionEndpoint) return Promise.reject(error);
+
+  if (!request._retriedAfterRefresh) {
+    request._retriedAfterRefresh = true;
+    let token: string | null;
+    try {
+      token = await refreshAccessToken();
+    } catch {
+      return Promise.reject(error);
+    }
+    if (token) {
+      request.headers.Authorization = `Bearer ${token}`;
+      return api(request);
+    }
+  }
+  if (!request.background) sessionEndedHandler?.();
+  return Promise.reject(error);
+}
+
+// Response interceptor - renew an expired session once, attach user-friendly messages
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError<ApiError>) => {
-    // Log the error
     logError(error, 'API Request Failed');
-
-    // Handle 401 Unauthorized - session expired
-    if (error.response?.status === 401) {
-      // Clear auth state and redirect to login
-      localStorage.removeItem('access_token');
-      localStorage.removeItem('auth-storage');
-
-      // Only redirect if not already on login page
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
-      }
-    }
-
-    // Attach user-friendly message to error
     (error as any).userMessage = getUserFriendlyMessage(error);
 
+    if (error.response?.status === 401) return retryAfterRefresh(error);
     return Promise.reject(error);
   }
 );
@@ -164,7 +226,8 @@ export const uploadFile = async (
 export const uploadFiles = async (
   endpoint: string,
   files: File[],
-  fieldName: string = 'files'
+  fieldName: string = 'files',
+  config?: AxiosRequestConfig
 ): Promise<unknown> => {
   const formData = new FormData();
   files.forEach((file) => {
@@ -172,7 +235,7 @@ export const uploadFiles = async (
   });
 
   // Let axios auto-set Content-Type with correct multipart boundary
-  const response = await api.post(endpoint, formData);
+  const response = await api.post(endpoint, formData, config);
 
   return response.data;
 };

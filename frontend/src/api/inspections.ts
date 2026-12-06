@@ -1,9 +1,10 @@
+import type { AxiosRequestConfig } from 'axios';
 import api, { uploadFiles } from './client';
 import type { JobInspection, InspectionPhoto, InspectionCreate } from '../types';
 
 export const inspectionsApi = {
-  listForJob: async (jobId: number): Promise<JobInspection[]> => {
-    const response = await api.get(`/inspections/job/${jobId}`);
+  listForJob: async (jobId: number, config?: AxiosRequestConfig): Promise<JobInspection[]> => {
+    const response = await api.get(`/inspections/job/${jobId}`, config);
     return response.data;
   },
 
@@ -15,9 +16,10 @@ export const inspectionsApi = {
   create: async (
     jobId: number,
     type: 'pre' | 'post',
-    data?: InspectionCreate
+    data?: InspectionCreate,
+    config?: AxiosRequestConfig
   ): Promise<JobInspection> => {
-    const response = await api.post(`/inspections/job/${jobId}/${type}`, data || {});
+    const response = await api.post(`/inspections/job/${jobId}/${type}`, data || {}, config);
     return response.data;
   },
 
@@ -30,8 +32,8 @@ export const inspectionsApi = {
     await api.delete(`/inspections/${id}`);
   },
 
-  uploadPhotos: async (inspectionId: number, files: File[]): Promise<InspectionPhoto[]> => {
-    const result = await uploadFiles(`/inspections/${inspectionId}/photos`, files, 'files');
+  uploadPhotos: async (inspectionId: number, files: File[], config?: AxiosRequestConfig): Promise<InspectionPhoto[]> => {
+    const result = await uploadFiles(`/inspections/${inspectionId}/photos`, files, 'files', config);
     return result as InspectionPhoto[];
   },
 

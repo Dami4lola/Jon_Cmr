@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock('./client', () => ({ default: { post, put: vi.fn(), delete: vi.fn() } }));
+vi.mock('./client', () => ({ default: { post, put: vi.fn(), delete: vi.fn() }, BACKGROUND: { background: true } }));
 
 import { timesheetsApi } from './timesheets';
 import { clearMutationQueue, getMutationQueue, processMutationQueue, retryQueuedMutation } from '../lib/queryClient';
@@ -74,7 +74,7 @@ describe('offline timesheet submission', () => {
     const result = await processMutationQueue();
 
     expect(result).toEqual({ processed: 1, rejected: 0 });
-    expect(post).toHaveBeenCalledWith('/timesheets/', timesheet);
+    expect(post).toHaveBeenCalledWith('/timesheets/', timesheet, { background: true });
     expect(getMutationQueue()).toHaveLength(0);
   });
 

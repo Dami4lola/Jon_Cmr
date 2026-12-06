@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { createSyncStoragePersister } from '@tanstack/query-sync-storage-persister';
-import api from '../api/client';
+import api, { BACKGROUND } from '../api/client';
 import { rejectionMessage, shouldRetryLater } from './offlineErrors';
 import { pendingInspectionsQueryKey, sendPendingInspections } from './offlineInspections';
 
@@ -80,13 +80,13 @@ type MutationOutcome = 'sent' | 'retry-later' | 'rejected';
 async function sendMutation(mutation: QueuedMutation) {
   switch (mutation.method) {
     case 'POST':
-      await api.post(mutation.endpoint, mutation.data);
+      await api.post(mutation.endpoint, mutation.data, BACKGROUND);
       break;
     case 'PUT':
-      await api.put(mutation.endpoint, mutation.data);
+      await api.put(mutation.endpoint, mutation.data, BACKGROUND);
       break;
     case 'DELETE':
-      await api.delete(mutation.endpoint);
+      await api.delete(mutation.endpoint, BACKGROUND);
       break;
   }
 }

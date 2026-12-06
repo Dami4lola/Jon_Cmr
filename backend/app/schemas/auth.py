@@ -71,5 +71,9 @@ class UserResponse(BaseModel):
     worker_id: int | None = None
     worker_name: str | None = None
 
+    # How long the app may sit idle before signing out, so the client and server agree.
+    idle_timeout_minutes: int = 30
+    idle_warning_minutes: int = 5
+
     class Config:
         from_attributes = True

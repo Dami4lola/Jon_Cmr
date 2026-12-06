@@ -7,30 +7,26 @@ interface AuthInitializerProps {
 }
 
 export function AuthInitializer({ children }: AuthInitializerProps) {
-  const { isAuthenticated, token, logout, login } = useAuthStore();
+  const { isAuthenticated, token, updateUser } = useAuthStore();
   const [isChecking, setIsChecking] = useState(true);
 
   useEffect(() => {
-    const validateAuth = async () => {
-      // If there's a persisted auth state, validate the token
-      if (isAuthenticated && token) {
+    // Opening the app with no signal must not sign anyone out: the saved session is
+    // kept, and an expired one is renewed (or ended) by the API client once online.
+    const refreshUser = async () => {
+      if (isAuthenticated && token && navigator.onLine) {
         try {
-          // Verify token is still valid by fetching current user
-          const user = await authApi.me();
-          // Token is valid, update user data
-          login(token, user);
+          updateUser(await authApi.me());
         } catch (error) {
-          // Token is invalid or expired, clear auth state
           if (import.meta.env.DEV) {
-            console.log('Token validation failed, logging out');
+            console.log('Could not refresh the signed-in user', error);
           }
-          logout();
         }
       }
       setIsChecking(false);
     };
 
-    validateAuth();
+    refreshUser();
   }, []); // Only run once on mount
 
   // Show loading screen while checking auth

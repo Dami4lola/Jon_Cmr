@@ -8,6 +8,8 @@ export interface User {
   roles: string[];
   worker_id?: number;
   worker_name?: string;
+  idle_timeout_minutes?: number;
+  idle_warning_minutes?: number;
 }
 
 export interface Role {
@@ -36,6 +38,7 @@ export interface LoginResponse {
 
 export interface RegisterResponse {
   access_token: string;
+  refresh_token: string;
   token_type: string;
   user: User;
 }

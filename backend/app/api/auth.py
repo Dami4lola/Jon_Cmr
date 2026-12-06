@@ -2,12 +2,14 @@
 Authentication API endpoints
 """
 import logging
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException, status, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from sqlmodel import Session, select
 from sqlalchemy.orm import selectinload
 
+from ..config import settings
 from ..models import User, Worker, Role
 
 logger = logging.getLogger(__name__)
@@ -20,6 +22,8 @@ from ..services.companies import only_active_company
 from .deps import DBSession, CurrentUser, UnscopedSession
 
 router = APIRouter()
+
+IDLE_SLACK_MINUTES = 5
 
 
 @router.post("/login", response_model=Token)
@@ -77,6 +81,7 @@ def login(
 class RegisterResponse(BaseModel):
     """Registration response with token and user"""
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
     user: UserResponse
 
@@ -152,6 +157,7 @@ def register(
 
     return RegisterResponse(
         access_token=access_token,
+        refresh_token=create_refresh_token(data={"sub": str(user.id)}),
         token_type="bearer",
         user=UserResponse(
             id=user.id,
@@ -185,15 +191,38 @@ def get_current_user_info(
         created_at=current_user.created_at,
         worker_id=worker.id if worker else None,
         worker_name=worker.name if worker else None,
+        idle_timeout_minutes=settings.IDLE_TIMEOUT_MINUTES,
+        idle_warning_minutes=settings.IDLE_WARNING_MINUTES,
     )
+
+
+def _idle_too_long(last_activity_at: datetime | None) -> bool:
+    """
+    Whether the person has been idle past the timeout, with a few minutes of slack for
+    the warning countdown and clock drift. A time in the future counts as now.
+    """
+    if last_activity_at is None:
+        return False
+    if last_activity_at.tzinfo is None:
+        last_activity_at = last_activity_at.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    idle = now - min(last_activity_at, now)
+    return idle > timedelta(minutes=settings.IDLE_TIMEOUT_MINUTES + IDLE_SLACK_MINUTES)
 
 
 @router.post("/refresh", response_model=Token)
 def refresh_token(
     session: UnscopedSession,
     refresh_token: str = Body(..., embed=True),
+    last_activity_at: datetime | None = Body(None, embed=True),
 ):
-    """Refresh access token using refresh token"""
+    """Refresh access token using refresh token, unless the person has gone idle"""
+    if _idle_too_long(last_activity_at):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Signed out after a period of inactivity",
+        )
+
     payload = decode_token(refresh_token)
 
     if not payload or payload.get("type") != "refresh":

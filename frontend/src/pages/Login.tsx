@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useAuthStore } from '../store/authStore';
 
@@ -8,6 +8,8 @@ export function Login() {
   const { login, isLoggingIn, loginError } = useAuth();
   const location = useLocation();
   const passwordReset = location.state?.passwordReset;
+  const [searchParams] = useSearchParams();
+  const signedOutReason = searchParams.get('reason');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
 
@@ -33,6 +35,14 @@ export function Login() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
+          {signedOutReason && (
+            <div className="bg-blue-50 text-blue-700 p-3 rounded-lg text-sm">
+              {signedOutReason === 'idle'
+                ? 'You were signed out after a period of inactivity.'
+                : 'Your session ended.'}{' '}
+              Anything saved on this device is still here and goes out once you sign in.
+            </div>
+          )}
           {passwordReset && (
             <div className="bg-green-50 text-green-700 p-3 rounded-lg text-sm">
               Your password has been reset successfully. Sign in with your new password.

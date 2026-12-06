@@ -13,11 +13,14 @@ class Settings:
     SECRET_KEY: str = config("SECRET_KEY")
     ALGORITHM: str = config("ALGORITHM", default="HS256")
     ACCESS_TOKEN_EXPIRE_MINUTES: int = config(
-        "ACCESS_TOKEN_EXPIRE_MINUTES", default=1440, cast=int
+        "ACCESS_TOKEN_EXPIRE_MINUTES", default=15, cast=int
     )
     REFRESH_TOKEN_EXPIRE_DAYS: int = config(
         "REFRESH_TOKEN_EXPIRE_DAYS", default=7, cast=int
     )
+    # Signed out after this long with no taps or typing; the app warns IDLE_WARNING_MINUTES first.
+    IDLE_TIMEOUT_MINUTES: int = config("IDLE_TIMEOUT_MINUTES", default=30, cast=int)
+    IDLE_WARNING_MINUTES: int = config("IDLE_WARNING_MINUTES", default=5, cast=int)
 
     # Google Maps API
     GOOGLE_MAPS_API_KEY: str | None = config("GOOGLE_MAPS_API_KEY", default=None)

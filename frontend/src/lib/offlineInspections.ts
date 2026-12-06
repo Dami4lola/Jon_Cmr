@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { BACKGROUND } from '../api/client';
 import { inspectionsApi } from '../api/inspections';
 import { rejectionMessage, shouldRetryLater } from './offlineErrors';
 import type { InspectionCreate } from '../types';
@@ -165,7 +166,7 @@ function isAlreadyCreated(error: unknown): boolean {
 // A create whose response was lost to bad signal has still gone through, and the server
 // allows one inspection of each type per job, so the existing one is ours to add photos to.
 async function findExistingInspectionId(pending: PendingInspection, createError: unknown): Promise<number> {
-  const inspections = await inspectionsApi.listForJob(pending.jobId);
+  const inspections = await inspectionsApi.listForJob(pending.jobId, BACKGROUND);
   const existing = inspections.find((inspection) => inspection.type === pending.type);
   if (!existing) throw createError;
   return existing.id;
@@ -173,7 +174,7 @@ async function findExistingInspectionId(pending: PendingInspection, createError:
 
 async function createServerInspection(pending: PendingInspection): Promise<number> {
   try {
-    const inspection = await inspectionsApi.create(pending.jobId, pending.type, pending.data);
+    const inspection = await inspectionsApi.create(pending.jobId, pending.type, pending.data, BACKGROUND);
     return inspection.id;
   } catch (error) {
     if (!isAlreadyCreated(error)) throw error;
@@ -197,7 +198,7 @@ async function sendPendingInspection(pending: PendingInspection): Promise<SendOu
     // One photo per request, each removed once accepted, so a dropped connection
     // mid-upload never sends the same photo twice.
     while (current.photos.length > 0) {
-      await inspectionsApi.uploadPhotos(current.serverInspectionId!, [toFile(current.photos[0])]);
+      await inspectionsApi.uploadPhotos(current.serverInspectionId!, [toFile(current.photos[0])], BACKGROUND);
       current = { ...current, photos: current.photos.slice(1) };
       await putPendingInspection(current);
     }
