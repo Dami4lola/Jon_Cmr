@@ -2,7 +2,12 @@ import { useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { jobsApi } from '../api/jobs';
-import { inspectionsApi } from '../api/inspections';
+import type { Job } from '../types';
+import {
+  pendingInspectionsQueryKey,
+  submitInspection,
+  type InspectionSubmission,
+} from '../lib/offlineInspections';
 
 export function CreateInspection() {
   const { jobId, type } = useParams<{ jobId: string; type: 'pre' | 'post' }>();
@@ -38,13 +43,15 @@ export function CreateInspection() {
     queryKey: ['jobs', jobId],
     queryFn: () => jobsApi.get(Number(jobId)),
     enabled: !!jobId,
+    // Offline, a job only ever seen in the inspections list still has to open its form.
+    placeholderData: () =>
+      queryClient.getQueryData<Job[]>(['jobs', 'all'])?.find((listedJob) => listedJob.id === Number(jobId)),
   });
 
-  // Create inspection mutation
   const createMutation = useMutation({
-    mutationFn: async () => {
-      // First create the inspection
-      const inspection = await inspectionsApi.create(
+    networkMode: 'always',
+    mutationFn: () =>
+      submitInspection(
         Number(jobId),
         type as 'pre' | 'post',
         {
@@ -64,19 +71,17 @@ export function CreateInspection() {
           pickup_required: type === 'post' ? pickupRequired || undefined : undefined,
           damages_or_quality_concerns: type === 'post' ? damagesOrQualityConcerns || undefined : undefined,
           scope_change_notes: type === 'post' ? scopeChangeNotes || undefined : undefined,
-        }
-      );
-
-      // Then upload photos if any
-      if (files.length > 0) {
-        await inspectionsApi.uploadPhotos(inspection.id, files);
-      }
-
-      return inspection;
-    },
-    onSuccess: (inspection) => {
+        },
+        files
+      ),
+    onSuccess: (submission: InspectionSubmission) => {
       queryClient.invalidateQueries({ queryKey: ['inspections'] });
-      navigate(`/inspections/${inspection.id}`);
+      queryClient.invalidateQueries({ queryKey: pendingInspectionsQueryKey });
+      if (submission.status === 'sent') {
+        navigate(`/inspections/${submission.inspectionId}`);
+      } else {
+        navigate('/inspections', { state: { inspectionSubmission: submission.status } });
+      }
     },
   });
 
@@ -137,7 +142,7 @@ export function CreateInspection() {
       <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow p-6 space-y-6">
         {createMutation.isError && (
           <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm">
-            Failed to create inspection. Please try again.
+            This device couldn't save the inspection. Please try again.
           </div>
         )}
 

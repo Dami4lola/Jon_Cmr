@@ -1,9 +1,27 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { jobsApi } from '../api/jobs';
 import { inspectionsApi } from '../api/inspections';
+import { PendingInspections, usePendingInspections } from '../components/PendingInspections';
+import type { InspectionSubmission, InspectionType } from '../lib/offlineInspections';
 import { formatDate } from '../lib/utils';
 import type { Job, JobInspection } from '../types';
+
+const SUBMISSION_NOTICES: Partial<Record<InspectionSubmission['status'], string>> = {
+  'saved-on-device':
+    "Inspection saved on this device. It will send by itself when there's signal.",
+  'needs-attention':
+    'Inspection saved on this device, but the server refused it. See the reason below.',
+};
+
+function SubmissionNotice() {
+  const location = useLocation();
+  const status = (location.state as { inspectionSubmission?: InspectionSubmission['status'] } | null)
+    ?.inspectionSubmission;
+  const notice = status ? SUBMISSION_NOTICES[status] : undefined;
+  if (!notice) return null;
+  return <div className="bg-green-50 text-green-800 p-3 rounded-lg text-sm">{notice}</div>;
+}
 
 export function Inspections() {
   // Fetch jobs for creating inspections
@@ -20,6 +38,9 @@ export function Inspections() {
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-gray-900">Job Inspections</h1>
       </div>
+
+      <SubmissionNotice />
+      <PendingInspections jobs={jobs} />
 
       {loadingJobs ? (
         <div className="bg-white rounded-lg shadow p-8 text-center text-gray-500">
@@ -62,8 +83,12 @@ function JobInspectionCard({ job }: { job: Job }) {
     queryFn: () => inspectionsApi.listForJob(job.id),
   });
 
+  const { data: pendingInspections = [] } = usePendingInspections();
+
   const preInspection = inspections.find((i: JobInspection) => i.type === 'pre');
   const postInspection = inspections.find((i: JobInspection) => i.type === 'post');
+  const isSavedOnDevice = (type: InspectionType) =>
+    pendingInspections.some((pending) => pending.jobId === job.id && pending.type === type);
 
   return (
     <div className="bg-white rounded-lg shadow p-4">
@@ -97,6 +122,8 @@ function JobInspectionCard({ job }: { job: Job }) {
               <span className="text-sm font-medium text-gray-700">Pre-Inspection</span>
               {preInspection ? (
                 <span className="text-xs text-green-600">Done</span>
+              ) : isSavedOnDevice('pre') ? (
+                <span className="text-xs text-amber-700">Saved on this device</span>
               ) : (
                 <span className="text-xs text-gray-400">Not done</span>
               )}
@@ -108,7 +135,7 @@ function JobInspectionCard({ job }: { job: Job }) {
               >
                 View ({preInspection.photos?.length || 0} photos)
               </Link>
-            ) : (
+            ) : isSavedOnDevice('pre') ? null : (
               <Link
                 to={`/inspections/create/${job.id}/pre`}
                 className="inline-block text-sm bg-obatek/10 text-obatek px-3 py-1 rounded hover:bg-obatek/20 transition-colors"
@@ -124,6 +151,8 @@ function JobInspectionCard({ job }: { job: Job }) {
               <span className="text-sm font-medium text-gray-700">Post-Inspection</span>
               {postInspection ? (
                 <span className="text-xs text-green-600">Done</span>
+              ) : isSavedOnDevice('post') ? (
+                <span className="text-xs text-amber-700">Saved on this device</span>
               ) : (
                 <span className="text-xs text-gray-400">Not done</span>
               )}
@@ -135,7 +164,7 @@ function JobInspectionCard({ job }: { job: Job }) {
               >
                 View ({postInspection.photos?.length || 0} photos)
               </Link>
-            ) : (
+            ) : isSavedOnDevice('post') ? null : (
               <Link
                 to={`/inspections/create/${job.id}/post`}
                 className="inline-block text-sm bg-obatek/10 text-obatek px-3 py-1 rounded hover:bg-obatek/20 transition-colors"

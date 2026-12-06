@@ -13,3 +13,15 @@ if (globalThis.localStorage === undefined) {
     configurable: true,
   });
 }
+
+// jsdom has no Blob.arrayBuffer, which every browser the app supports does have.
+if (!Blob.prototype.arrayBuffer) {
+  Blob.prototype.arrayBuffer = function readBlobAsArrayBuffer(this: Blob) {
+    return new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(this);
+    });
+  };
+}

@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { createSyncStoragePersister } from '@tanstack/query-sync-storage-persister';
 import axios from 'axios';
 import api from '../api/client';
+import { pendingInspectionsQueryKey, sendPendingInspections } from './offlineInspections';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -139,45 +140,48 @@ export async function processMutationQueue(): Promise<{
   return { processed, failed, discarded };
 }
 
-// Setup online/offline sync listener
 let syncInProgress = false;
 
-export function setupOfflineSync() {
-  const handleOnline = async () => {
-    if (syncInProgress) return;
+function alertDiscardedTimesheets(discarded: number) {
+  if (discarded === 0) return;
+  alert(
+    `${discarded} change(s) saved while offline were rejected by the server and could not be sent. ` +
+      'Please check your timesheets and re-enter anything missing.'
+  );
+}
 
-    syncInProgress = true;
+async function sendSavedInspections() {
+  const result = await sendPendingInspections();
+  if (result.sent > 0 || result.rejected > 0) {
+    queryClient.invalidateQueries({ queryKey: ['inspections'] });
+    queryClient.invalidateQueries({ queryKey: pendingInspectionsQueryKey });
+  }
+}
+
+export async function syncOfflineWork() {
+  if (syncInProgress) return;
+  syncInProgress = true;
+  try {
+    alertDiscardedTimesheets((await processMutationQueue()).discarded);
+    await sendSavedInspections();
+  } catch (error) {
     if (import.meta.env.DEV) {
-      console.log('Back online, processing mutation queue...');
+      console.error('Error sending work saved offline:', error);
     }
+  } finally {
+    syncInProgress = false;
+  }
+}
 
-    try {
-      const result = await processMutationQueue();
-      if (result.discarded > 0) {
-        alert(
-          `${result.discarded} change(s) saved while offline were rejected by the server and could not be sent. ` +
-            'Please check your timesheets and re-enter anything missing.'
-        );
-      }
-    } catch (error) {
-      if (import.meta.env.DEV) {
-        console.error('Error processing mutation queue:', error);
-      }
-    } finally {
-      syncInProgress = false;
-    }
-  };
+export function setupOfflineSync() {
+  window.addEventListener('online', syncOfflineWork);
 
-  window.addEventListener('online', handleOnline);
-
-  // Also process queue on initial load if online
   if (navigator.onLine) {
-    handleOnline();
+    syncOfflineWork();
   }
 
-  // Return cleanup function
   return () => {
-    window.removeEventListener('online', handleOnline);
+    window.removeEventListener('online', syncOfflineWork);
   };
 }
 

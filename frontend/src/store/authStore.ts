@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { queryClient } from '../lib/queryClient';
+import { queryClient, syncOfflineWork } from '../lib/queryClient';
 import { clearAllEstimateDrafts } from '../lib/estimateDraft';
 import type { User } from '../types';
 
@@ -55,6 +55,7 @@ export const useAuthStore = create<AuthState>()(
       login: (token, user) => {
         localStorage.setItem('access_token', token);
         set({ token, user, isAuthenticated: true });
+        syncOfflineWork();
       },
 
       logout: () => {
