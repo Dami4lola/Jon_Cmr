@@ -16,8 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from ..services.app_settings import get_setting_value, set_setting_value
-from ..services.companies import only_active_company, rates_for_session
-from ..tenancy import scope_to_company
+from ..services.companies import rates_for_session, scope_to_only_active_company
 from ..models import (
     Estimate,
     EstimateTask,
@@ -221,10 +220,8 @@ def quick_quote(request: Request, data: QuickQuoteRequest, session: UnscopedSess
     Public, unauthenticated endpoint backing the customer-facing quick estimate
     form. Only needs a work type, area size, and address - no login required.
     """
-    company = only_active_company(session)
-    if company is None:
+    if scope_to_only_active_company(session) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quick quotes are not available")
-    scope_to_company(session, company.id)
     job_type = data.job_type if data.job_type in JOB_TYPE_DEFAULTS else "general"
     rate = _get_job_type_rate(session, job_type)
     admin_fee = _get_setting(session, "quick_quote_admin_fee", DEFAULT_ADMIN_FEE)

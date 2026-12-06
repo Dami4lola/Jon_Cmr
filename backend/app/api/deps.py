@@ -40,13 +40,15 @@ def get_current_user(
     if payload.get("type") != "access":
         raise credentials_exception
 
-    # The user's own row says which company the rest of the request belongs to.
-    statement = (
-        select(User)
-        .where(User.id == user_id)
-        .options(selectinload(User.roles))
-        .execution_options(all_companies=True)
-    )
+    # The token names the company, and the user is loaded inside it: on Postgres
+    # row-level security shows nothing until the company is set. Tokens from before
+    # companies existed carry none and must sign in again.
+    company_id = payload.get("company_id")
+    if not isinstance(company_id, int):
+        raise credentials_exception
+    scope_to_company(session, company_id)
+
+    statement = select(User).where(User.id == user_id).options(selectinload(User.roles))
     user = session.exec(statement).first()
 
     if user is None:
@@ -66,19 +68,24 @@ def get_company_session(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> Session:
     """The request's session, limited to the signed-in user's company."""
+    scope_to_company(session, current_user.company_id)
     company = session.get(Company, current_user.company_id)
     if company is None or not company.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This company's account is suspended",
         )
-    return scope_to_company(session, current_user.company_id)
+    return session
 
 
 def get_unscoped_session(
     session: Annotated[Session, Depends(get_session)],
 ) -> Session:
-    """For routes that run before a company is known: login, refresh, password reset, sign-up."""
+    """
+    For routes that run before a company is known: login, refresh, password reset,
+    sign-up and the public quick quote. They find the company through
+    services/auth_lookup.py and then scope the session to it.
+    """
     return allow_all_companies(session)
 
 

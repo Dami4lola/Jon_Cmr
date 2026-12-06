@@ -18,7 +18,7 @@ Decided:
 |---|---|---|
 | 1 | Fix the review findings | Done: commit `37eb62d` on `tester`. No schema change, so it can deploy any time. |
 | 2 | Clean migration starting point for the new database | Done on the `multitenancy` branch. Never deploy that branch to the live Railway: its migration history doesn't include the live database's revision `0027`. The live app keeps shipping from `tester`. |
-| 3 | Multi-tenancy in the code | In progress on `multitenancy`. Done: data model and company separation (`0101_companies`, `app/tenancy.py`); per-company rates in `job_cost.py` and `GET /api/company`; sessions with 15-minute access tokens, silent refresh and a 30-minute idle sign-out; RLS, roles and pre-login functions in Postgres (`0102_row_level_security`, tested by `tests/test_rls.py`). Next: the app connects as `app_user` and uses the token tables, then composite foreign keys, then branding, distance and S3, the estimator add-on, onboarding and subdomains. |
+| 3 | Multi-tenancy in the code | In progress on `multitenancy`. Done: data model and company separation (`0101_companies`, `app/tenancy.py`); per-company rates in `job_cost.py` and `GET /api/company`; sessions with 15-minute access tokens, silent refresh and a 30-minute idle sign-out; RLS, roles and pre-login functions in Postgres (`0102_row_level_security`, tested by `tests/test_rls.py`). The app connects as `app_user` (`DATABASE_URL`; migrations use `MIGRATION_DATABASE_URL`), with tokens that carry the company, rotating refresh tokens and single-use reset links. Next: composite foreign keys, then branding, distance and S3, the estimator add-on, onboarding and subdomains. |
 | 4 | New Railway project and moving Just Jon in | Not started; the cutover is **[NIGHT]** |
 
 ---
@@ -56,11 +56,12 @@ The baseline matches the models, not necessarily the live database. On the live 
 - **`User.is_platform_admin`** marks the platform owner, separate from company admins.
 
 ### Keeping each company's data separate
-- **The company comes from the signed-in user's row**, which `get_current_user` already loads on every request, so tokens don't need a company claim. `DBSession` in `api/deps.py` is scoped to that company (and sets `SET LOCAL app.current_company_id` for RLS once that lands), so routes keep their signatures. A suspended company gets a 403.
+- **The company comes from the token.** Access and refresh tokens carry `company_id`; `get_current_user` scopes the session to it and then loads the user, which under RLS only exists in that company. `DBSession` in `api/deps.py` is that scoped session, and `app/tenancy.py` sets `app.current_company_id` at the start of every transaction (routes commit and keep going), so routes keep their signatures. A suspended company gets a 403. Tokens from before this change carry no company and must sign in again.
 - **`app/tenancy.py`** holds two database hooks:
   - One adds the company filter to every query (SQLAlchemy `with_loader_criteria` on a `do_orm_execute` event).
   - One stamps `company_id` on every new row, and refuses to save a row that belongs to another company (a `before_flush` event).
-- **Unfiltered sessions** are used only by login, refresh, password reset, company sign-up, invite acceptance and the SMS scheduler. The scheduler handles one company at a time.
+- **Before sign-in**, login, password reset, sign-up and the public quick quote find the account or company through `services/auth_lookup.py` (the definer functions), then scope the session. The SMS scheduler lists companies with `active_company_ids()` and handles one at a time.
+- **Sessions:** refresh tokens are stored as SHA-256 hashes and rotate on every refresh within a family that keeps its 7-day expiry. Reusing a replaced token within 2 minutes (a response lost on weak signal) gets a new token; after that the whole family is revoked. A refresh is refused once the app reports more than 35 minutes without activity. Reset links are single-use hashed tokens, and resetting a password revokes every session. Passwords hash with argon2id; bcrypt hashes still verify and are upgraded at the next sign-in.
 - **A session with no company refuses to touch company data** (`CompanyScopeError`), so a missed scope fails loudly instead of leaking.
 - **Ids from request bodies** (workers, clients, jobs) are loaded through the scoped session before they are saved, so another company's id is "not found".
 - **Until onboarding and subdomains land**, `/auth/register` and the public quick quote use the only active company, and refuse once there are two.

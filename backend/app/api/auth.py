@@ -1,29 +1,42 @@
 """
 Authentication API endpoints
+
+Before sign-in nothing says which company a request belongs to, so these routes find
+the account through services/auth_lookup.py, then scope the session to its company.
 """
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from fastapi import APIRouter, HTTPException, status, Depends, Body, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
-from sqlmodel import Session, select
-from sqlalchemy.orm import selectinload
+from sqlmodel import select
 
 from ..config import settings
-from ..models import User, Worker, Role
-
-logger = logging.getLogger(__name__)
-from ..schemas.auth import Token, LoginRequest, RegisterRequest, UserResponse, ForgotPasswordRequest, ResetPasswordRequest, ChangePasswordRequest, MessageResponse
-from ..services.auth import verify_password, get_password_hash, create_access_token, create_refresh_token, decode_token, create_password_reset_token, verify_password_reset_token
+from ..models import ACTIVE_COMPANY_STATUSES, PasswordResetToken, User, Worker
+from ..schemas.auth import Token, RegisterRequest, UserResponse, ForgotPasswordRequest, ResetPasswordRequest, ChangePasswordRequest, MessageResponse
+from ..services.auth import decode_token, get_password_hash, token_hash, verify_and_upgrade_password, verify_password
+from ..services.auth_lookup import find_account_by_email, find_login, find_reset_token
+from ..services.companies import scope_to_only_active_company
 from ..services.email import send_password_reset_email
+from ..services.sessions import SessionRefused, end_all_sessions, issue_password_reset, refresh_session, start_session
 from ..seed import get_role_by_name
 from ..rate_limit import limiter
-from ..services.companies import only_active_company
+from ..tenancy import scope_to_company
 from .deps import DBSession, CurrentUser, UnscopedSession
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-IDLE_SLACK_MINUTES = 5
+WRONG_LOGIN = HTTPException(
+    status_code=status.HTTP_401_UNAUTHORIZED,
+    detail="Incorrect username or password",
+    headers={"WWW-Authenticate": "Bearer"},
+)
+BAD_RESET_TOKEN = HTTPException(
+    status_code=status.HTTP_400_BAD_REQUEST,
+    detail="Invalid or expired reset token",
+)
 
 
 @router.post("/login", response_model=Token)
@@ -37,45 +50,35 @@ def login(
     OAuth2 compatible login endpoint.
     Returns JWT access and refresh tokens.
     """
-    # Find user by username
-    statement = (
-        select(User)
-        .where(User.username == form_data.username)
-        .options(selectinload(User.roles))
-    )
-    user = session.exec(statement).first()
-
-    if not user:
+    candidate = find_login(session, form_data.username)
+    if candidate is None:
         logger.warning("LOGIN_FAIL: unknown username")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise WRONG_LOGIN
 
-    if not verify_password(form_data.password, user.hashed_password):
-        logger.warning(f"LOGIN_FAIL: password mismatch for user id {user.id}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    password_ok, upgraded_hash = verify_and_upgrade_password(form_data.password, candidate.hashed_password)
+    if not password_ok:
+        logger.warning(f"LOGIN_FAIL: password mismatch for user id {candidate.user_id}")
+        raise WRONG_LOGIN
 
-    if not user.is_active:
+    if not candidate.user_is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is disabled",
         )
+    if candidate.company_status not in ACTIVE_COMPANY_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This company's account is suspended",
+        )
 
-    # Create tokens (sub must be a string per JWT spec)
-    access_token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    refresh_token = create_refresh_token(data={"sub": str(user.id)})
+    scope_to_company(session, candidate.company_id)
+    user = session.get(User, candidate.user_id)
+    if upgraded_hash:
+        user.hashed_password = upgraded_hash
+        session.add(user)
 
-    return Token(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        token_type="bearer",
-    )
+    tokens = start_session(session, user)
+    return Token(access_token=tokens.access_token, refresh_token=tokens.refresh_token, token_type="bearer")
 
 
 class RegisterResponse(BaseModel):
@@ -98,30 +101,24 @@ def register(
     Creates user and worker profile with default 'worker' role.
     Returns access token for immediate login.
     """
-    # Check if username exists
-    statement = select(User).where(User.username == data.username)
-    if session.exec(statement).first():
+    # Usernames and emails are unique across every company.
+    if find_login(session, data.username):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Username already registered",
         )
-
-    # Check if email exists
-    statement = select(User).where(User.email == data.email)
-    if session.exec(statement).first():
+    if find_account_by_email(session, data.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered",
         )
 
-    company = only_active_company(session)
-    if company is None:
+    if scope_to_only_active_company(session) is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Sign-up is closed. Ask your manager for an invite.",
         )
 
-    # Get worker role
     worker_role = get_role_by_name(session, "worker")
     if not worker_role:
         raise HTTPException(
@@ -129,9 +126,7 @@ def register(
             detail="Worker role not found. Database may not be seeded.",
         )
 
-    # Create user
     user = User(
-        company_id=company.id,
         username=data.username,
         email=data.email,
         hashed_password=get_password_hash(data.password),
@@ -139,25 +134,17 @@ def register(
     )
     user.roles.append(worker_role)
     session.add(user)
-    session.commit()
-    session.refresh(user)
-
-    # Create worker profile
-    worker = Worker(
-        company_id=company.id,
-        user_id=user.id,
-        name=data.name,
-    )
+    session.flush()
+    worker = Worker(user_id=user.id, name=data.name)
     session.add(worker)
     session.commit()
+    session.refresh(user)
     session.refresh(worker)
 
-    # Create access token for immediate login (sub must be a string per JWT spec)
-    access_token = create_access_token(data={"sub": str(user.id), "username": user.username})
-
+    tokens = start_session(session, user)
     return RegisterResponse(
-        access_token=access_token,
-        refresh_token=create_refresh_token(data={"sub": str(user.id)}),
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
         token_type="bearer",
         user=UserResponse(
             id=user.id,
@@ -196,60 +183,31 @@ def get_current_user_info(
     )
 
 
-def _idle_too_long(last_activity_at: datetime | None) -> bool:
-    """
-    Whether the person has been idle past the timeout, with a few minutes of slack for
-    the warning countdown and clock drift. A time in the future counts as now.
-    """
-    if last_activity_at is None:
-        return False
-    if last_activity_at.tzinfo is None:
-        last_activity_at = last_activity_at.replace(tzinfo=timezone.utc)
-    now = datetime.now(timezone.utc)
-    idle = now - min(last_activity_at, now)
-    return idle > timedelta(minutes=settings.IDLE_TIMEOUT_MINUTES + IDLE_SLACK_MINUTES)
-
-
 @router.post("/refresh", response_model=Token)
 def refresh_token(
     session: UnscopedSession,
     refresh_token: str = Body(..., embed=True),
     last_activity_at: datetime | None = Body(None, embed=True),
 ):
-    """Refresh access token using refresh token, unless the person has gone idle"""
-    if _idle_too_long(last_activity_at):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Signed out after a period of inactivity",
-        )
-
+    """
+    Swaps a refresh token for a new pair, unless the session has ended: revoked, past its
+    seven days, idle past the limit (last_activity_at is when the person last tapped or
+    typed), or the person or company can no longer sign in.
+    """
     payload = decode_token(refresh_token)
-
-    if not payload or payload.get("type") != "refresh":
+    company_id = payload.get("company_id") if payload else None
+    if not payload or payload.get("type") != "refresh" or not isinstance(company_id, int):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid refresh token",
         )
 
-    user_id = int(payload.get("sub"))
-    statement = select(User).where(User.id == user_id)
-    user = session.exec(statement).first()
-
-    if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found or inactive",
-        )
-
-    # Create new tokens (sub must be a string per JWT spec)
-    access_token = create_access_token(data={"sub": str(user.id), "username": user.username})
-    new_refresh_token = create_refresh_token(data={"sub": str(user.id)})
-
-    return Token(
-        access_token=access_token,
-        refresh_token=new_refresh_token,
-        token_type="bearer",
-    )
+    scope_to_company(session, company_id)
+    try:
+        tokens = refresh_session(session, refresh_token, last_activity_at)
+    except SessionRefused as refused:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(refused))
+    return Token(access_token=tokens.access_token, refresh_token=tokens.refresh_token, token_type="bearer")
 
 
 @router.post("/forgot-password", response_model=MessageResponse)
@@ -263,16 +221,16 @@ def forgot_password(
     Request a password reset email.
     Always returns success to prevent email enumeration.
     """
-    statement = select(User).where(User.email == data.email)
-    user = session.exec(statement).first()
+    account = find_account_by_email(session, data.email)
 
-    if user and user.is_active:
-        token = create_password_reset_token(user.id)
+    if account and account.user_is_active:
+        scope_to_company(session, account.company_id)
+        token = issue_password_reset(session, account.user_id)
         try:
-            send_password_reset_email(user.email, token)
+            send_password_reset_email(data.email, token)
         except Exception:
             # Log but don't expose email sending failures to the user
-            pass
+            logger.exception("Password reset email failed to send")
 
     return MessageResponse(message="If an account exists with that email, you will receive a password reset link.")
 
@@ -284,25 +242,21 @@ def reset_password(
     session: UnscopedSession,
     data: ResetPasswordRequest,
 ):
-    """Reset password using a valid reset token"""
-    user_id = verify_password_reset_token(data.token)
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired reset token",
-        )
+    """Reset password using a reset link, which works once. Signs the person out everywhere."""
+    record = find_reset_token(session, token_hash(data.token))
+    if record is None or record.used_at is not None or record.expires_at <= datetime.utcnow():
+        raise BAD_RESET_TOKEN
 
-    statement = select(User).where(User.id == user_id)
-    user = session.exec(statement).first()
-
+    scope_to_company(session, record.company_id)
+    user = session.get(User, record.user_id)
     if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired reset token",
-        )
+        raise BAD_RESET_TOKEN
 
+    reset_token = session.get(PasswordResetToken, record.token_id)
+    reset_token.used_at = datetime.utcnow()
     user.hashed_password = get_password_hash(data.new_password)
-    session.add(user)
+    end_all_sessions(session, user.id)
+    session.add_all([reset_token, user])
     session.commit()
 
     return MessageResponse(message="Your password has been reset successfully.")

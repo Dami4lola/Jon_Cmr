@@ -8,6 +8,9 @@ from typing import List
 class Settings:
     # Database
     DATABASE_URL: str = config("DATABASE_URL", default="sqlite:///./obatek.db")
+    # Migrations run as the database owner. On Postgres the app itself connects as
+    # app_user, which row-level security applies to, so the two URLs differ there.
+    MIGRATION_DATABASE_URL: str = config("MIGRATION_DATABASE_URL", default=DATABASE_URL)
 
     # JWT Settings
     SECRET_KEY: str = config("SECRET_KEY")

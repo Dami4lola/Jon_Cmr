@@ -10,9 +10,16 @@ Every session is in one of three states, kept in session.info:
     loudly instead of returning another company's data.
 
 A single statement can also opt out with .execution_options(all_companies=True).
+
+On Postgres the company is also handed to the database (app.current_company_id), whose
+row-level security policies apply the same rule for app_user even if this filter is
+skipped. That setting lasts one transaction, and routes commit and keep going, so it is
+set again at the start of every transaction. ALL_COMPANIES means nothing to Postgres:
+before sign-in, cross-company lookups go through the functions in services/auth_lookup.py.
 """
-from sqlalchemy import event
-from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
+from sqlalchemy import event, text
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction, with_loader_criteria
 
 from .models.company import CompanyOwned
 
@@ -26,6 +33,10 @@ class CompanyScopeError(RuntimeError):
 
 def scope_to_company(session: Session, company_id: int) -> Session:
     session.info[COMPANY_ID] = company_id
+    # A request may learn its company after its first query (login looks the user up
+    # first); the transaction already open needs the company too.
+    if session.in_transaction():
+        _tell_postgres(session.connection(), company_id)
     return session
 
 
@@ -36,6 +47,18 @@ def allow_all_companies(session: Session) -> Session:
 
 def session_company_id(session: Session) -> int | None:
     return session.info.get(COMPANY_ID)
+
+
+def _tell_postgres(connection: Connection, company_id: int) -> None:
+    if connection.dialect.name == "postgresql":
+        connection.execute(text("SELECT set_config('app.current_company_id', :id, true)"), {"id": str(company_id)})
+
+
+@event.listens_for(Session, "after_begin")
+def _set_company_for_transaction(session: Session, transaction: SessionTransaction, connection: Connection) -> None:
+    company_id = session.info.get(COMPANY_ID)
+    if company_id is not None:
+        _tell_postgres(connection, company_id)
 
 
 def _company_classes(state: ORMExecuteState) -> list[type]:
