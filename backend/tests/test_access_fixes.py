@@ -23,6 +23,7 @@ from app.models import Client, Invoice, Job, PurchaseListItem, Role, User, Worke
 from app.rate_limit import limiter  # noqa: E402
 from app.seed import ROLES  # noqa: E402
 from app.services.auth import get_password_hash  # noqa: E402
+from tests.helpers import TEST_COMPANY_ID, add_company, company_session  # noqa: E402
 
 PASSWORD = "secret-password"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 64
@@ -32,7 +33,8 @@ PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 def engine():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)
-    with Session(engine) as session:
+    add_company(engine)
+    with company_session(engine) as session:
         for role in ROLES:
             session.add(Role(**role))
         session.commit()
@@ -42,7 +44,7 @@ def engine():
 @pytest.fixture
 def client(engine):
     def override_get_session():
-        with Session(engine) as session:
+        with company_session(engine) as session:
             yield session
 
     app.dependency_overrides[deps.get_session] = override_get_session
@@ -66,7 +68,7 @@ def s3_uploads(monkeypatch):
 
 
 def make_user(engine, username, *roles, hourly_rate="30.00"):
-    with Session(engine) as session:
+    with company_session(engine) as session:
         user = User(username=username, email=f"{username}@example.com", hashed_password=get_password_hash(PASSWORD))
         user.roles = [session.exec(select(Role).where(Role.name == name)).one() for name in roles]
         session.add(user)
@@ -77,7 +79,7 @@ def make_user(engine, username, *roles, hourly_rate="30.00"):
 
 
 def worker_id_for(engine, user_id):
-    with Session(engine) as session:
+    with company_session(engine) as session:
         return session.exec(select(Worker).where(Worker.user_id == user_id)).one().id
 
 
@@ -93,7 +95,7 @@ def crew(engine, client):
     make_user(engine, "manager", "worker", "manager")
     assigned_user = make_user(engine, "assigned", "worker")
     make_user(engine, "outsider", "worker")
-    with Session(engine) as session:
+    with company_session(engine) as session:
         customer = Client(name="Acme", address="1 Main St", phone_number="613-555-0100")
         session.add(customer)
         session.commit()
@@ -122,7 +124,7 @@ class TestRegistration:
 
         assert response.status_code == 200, response.text
         assert response.json()["user"]["roles"] == ["worker"]
-        with Session(engine) as session:
+        with company_session(engine) as session:
             worker = session.get(Worker, response.json()["user"]["worker_id"])
             assert (worker.hourly_rate, worker.charges_hst, worker.is_employee) == (0, False, False)
 
@@ -252,7 +254,7 @@ class TestPurchaseList:
 
 class TestInvoiceNumbers:
     def add_invoice(self, engine, number):
-        with Session(engine) as session:
+        with company_session(engine) as session:
             job = session.exec(select(Job)).first()
             session.add(Invoice(job_id=job.id, invoice_number=number))
             session.commit()

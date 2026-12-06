@@ -5,6 +5,7 @@ from sqlmodel import SQLModel, Field, Relationship
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 from enum import Enum
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .user import User
@@ -21,7 +22,7 @@ class PurchaseStatus(str, Enum):
     PURCHASED = "purchased"
 
 
-class PurchaseListItem(SQLModel, table=True):
+class PurchaseListItem(CompanyOwned, table=True):
     """Purchase/shopping list item"""
     __tablename__ = "purchase_list_item"
 

@@ -15,7 +15,9 @@ from sqlmodel import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
-from ..models.settings import AppSettings
+from ..services.app_settings import get_setting_value, set_setting_value
+from ..services.companies import only_active_company
+from ..tenancy import scope_to_company
 from ..models import (
     Estimate,
     EstimateTask,
@@ -63,7 +65,7 @@ from ..schemas.estimate import (
 from .invoices import LABOUR_RATE, REDSEAL_RATE, MINIMUM_HOURS, DEFAULT_KM_RATE, HST_RATE
 from .jobs import JOB_RESPONSE_LOADS, job_to_response
 from ..rate_limit import limiter
-from .deps import DBSession, ManagerUser, EstimatorUser
+from .deps import DBSession, ManagerUser, EstimatorUser, UnscopedSession
 
 logger = logging.getLogger(__name__)
 
@@ -117,17 +119,12 @@ def _setting_keys(job_type: str) -> tuple[str, str]:
 
 
 def _get_setting(session, key: str, default: Decimal) -> Decimal:
-    setting = session.get(AppSettings, key)
-    return Decimal(setting.value) if setting else default
+    value = get_setting_value(session, key)
+    return Decimal(value) if value else default
 
 
 def _set_setting(session, key: str, value: Decimal) -> None:
-    setting = session.get(AppSettings, key)
-    if setting:
-        setting.value = str(value)
-    else:
-        setting = AppSettings(key=key, value=str(value))
-    session.add(setting)
+    set_setting_value(session, key, str(value))
 
 
 def _get_job_type_rate(session, job_type: str) -> JobTypeRate:
@@ -200,11 +197,15 @@ def list_job_types():
 
 @router.post("/quick-quote", response_model=QuickQuoteResponse)
 @limiter.limit("20/hour")
-def quick_quote(request: Request, data: QuickQuoteRequest, session: DBSession):
+def quick_quote(request: Request, data: QuickQuoteRequest, session: UnscopedSession):
     """
     Public, unauthenticated endpoint backing the customer-facing quick estimate
     form. Only needs a work type, area size, and address - no login required.
     """
+    company = only_active_company(session)
+    if company is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quick quotes are not available")
+    scope_to_company(session, company.id)
     job_type = data.job_type if data.job_type in JOB_TYPE_DEFAULTS else "general"
     rate = _get_job_type_rate(session, job_type)
     admin_fee = _get_setting(session, "quick_quote_admin_fee", DEFAULT_ADMIN_FEE)

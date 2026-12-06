@@ -11,7 +11,8 @@ from sqlalchemy.orm import selectinload
 
 from ..config import settings
 from ..database import engine
-from ..models import Job, SmsLog
+from ..models import Company, Job, SmsLog
+from ..tenancy import scope_to_company
 from .sms import send_job_reminder
 
 logger = logging.getLogger(__name__)
@@ -20,8 +21,19 @@ scheduler = BackgroundScheduler()
 
 
 def check_and_send_reminders():
-    """Check for upcoming jobs and send SMS reminders to clients."""
+    """Send SMS reminders for every active company's upcoming jobs, one company at a time."""
     with Session(engine) as session:
+        company_ids = session.exec(select(Company.id).where(Company.is_active == True)).all()  # noqa: E712
+    for company_id in company_ids:
+        try:
+            _send_company_reminders(company_id)
+        except Exception:
+            logger.exception("SMS reminders failed for company %s", company_id)
+
+
+def _send_company_reminders(company_id: int):
+    with Session(engine) as session:
+        scope_to_company(session, company_id)
         now = datetime.utcnow()
         cutoff_date = (now + timedelta(hours=settings.SMS_REMINDER_HOURS_BEFORE)).date()
         today = date.today()
@@ -77,7 +89,7 @@ def check_and_send_reminders():
 
         session.commit()
         if sent_count:
-            logger.info(f"SMS reminders sent: {sent_count}")
+            logger.info(f"SMS reminders sent for company {company_id}: {sent_count}")
 
 
 def start_scheduler():

@@ -3,11 +3,13 @@ Estimate models - a persisted, reopenable estimate with a written scope of
 work, hours broken down into named tasks across three phases, and a full
 cost breakdown, replacing the old ephemeral-only calculator output.
 """
+from sqlalchemy import UniqueConstraint
 from sqlmodel import SQLModel, Field, Relationship
 from decimal import Decimal
 from datetime import date
 from typing import TYPE_CHECKING, List, Optional
 from enum import Enum
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .job import Job
@@ -35,9 +37,10 @@ class EstimateStatus(str, Enum):
     DECLINED = "declined"
 
 
-class Estimate(SQLModel, table=True):
+class Estimate(CompanyOwned, table=True):
     """A persisted, reopenable estimate - scope of work, phased task hours, and cost breakdown"""
     __tablename__ = "estimate"
+    __table_args__ = (UniqueConstraint("company_id", "estimate_number", name="uq_estimate_company_number"),)
 
     id: int | None = Field(default=None, primary_key=True)
 
@@ -50,7 +53,7 @@ class Estimate(SQLModel, table=True):
     client_name_override: str | None = Field(default=None, max_length=100)
     address_override: str | None = Field(default=None)
 
-    estimate_number: str = Field(unique=True, index=True, max_length=20)
+    estimate_number: str = Field(index=True, max_length=20)
     created_date: date = Field(default_factory=date.today)
 
     scope_of_work: str | None = Field(default=None)
@@ -122,7 +125,7 @@ class Estimate(SQLModel, table=True):
     )
 
 
-class EstimateTask(SQLModel, table=True):
+class EstimateTask(CompanyOwned, table=True):
     """A named task with hours, grouped into a phase (preplanning/build/finishing)"""
     __tablename__ = "estimate_task"
 
@@ -139,7 +142,7 @@ class EstimateTask(SQLModel, table=True):
     estimate: Optional["Estimate"] = Relationship(back_populates="tasks")
 
 
-class EstimateEquipmentRow(SQLModel, table=True):
+class EstimateEquipmentRow(CompanyOwned, table=True):
     """An equipment/rental/fuel line item on an estimate"""
     __tablename__ = "estimate_equipment_row"
 
@@ -157,7 +160,7 @@ class EstimateEquipmentRow(SQLModel, table=True):
     estimate: Optional["Estimate"] = Relationship(back_populates="equipment_rows")
 
 
-class EstimateMaterialRow(SQLModel, table=True):
+class EstimateMaterialRow(CompanyOwned, table=True):
     """A material line item on an estimate"""
     __tablename__ = "estimate_material_row"
 
@@ -179,7 +182,7 @@ class ScaffoldingComponent(str, Enum):
     PLANK = "plank"
 
 
-class EstimateScaffoldingRow(SQLModel, table=True):
+class EstimateScaffoldingRow(CompanyOwned, table=True):
     """One of the 4 fixed scaffolding component lines (frame/crosser/jack/plank)
     on an estimate. Line total = rate_per_day * quantity * estimate.travel_days -
     scaffolding is billed for every day the crew is out on the job, not per task."""
@@ -196,7 +199,7 @@ class EstimateScaffoldingRow(SQLModel, table=True):
     estimate: Optional["Estimate"] = Relationship(back_populates="scaffolding_rows")
 
 
-class EstimateToolingRow(SQLModel, table=True):
+class EstimateToolingRow(CompanyOwned, table=True):
     """A tooling/supplies line item on an estimate - tools/equipment needed for
     the job, as distinct from consumable materials."""
     __tablename__ = "estimate_tooling_row"

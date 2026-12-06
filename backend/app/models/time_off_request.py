@@ -5,13 +5,14 @@ from sqlmodel import SQLModel, Field, Relationship, Column
 from sqlalchemy import JSON
 import datetime as dt
 from typing import TYPE_CHECKING, Optional
+from .company import CompanyOwned
 
 
 if TYPE_CHECKING:
     from .worker import Worker
 
 
-class TimeOffRequest(SQLModel, table=True):
+class TimeOffRequest(CompanyOwned, table=True):
     __tablename__ = "time_off_request"
 
     id: int | None = Field(default=None, primary_key=True)

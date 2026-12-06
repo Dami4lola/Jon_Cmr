@@ -8,6 +8,7 @@ from typing import Generator
 logger = logging.getLogger(__name__)
 
 from .config import settings
+from . import tenancy  # noqa: F401  registers the company filter on every Session
 
 # Create engine based on DATABASE_URL
 connect_args = {}
@@ -22,6 +23,6 @@ engine = create_engine(
 
 
 def get_session() -> Generator[Session, None, None]:
-    """Dependency for getting database sessions"""
+    """A session with no company yet; routes use DBSession or UnscopedSession from api/deps.py."""
     with Session(engine) as session:
         yield session

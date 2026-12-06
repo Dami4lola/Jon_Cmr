@@ -4,12 +4,13 @@ Timesheet inventory item model — company stock used on a job
 from sqlmodel import SQLModel, Field, Relationship
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .timesheet import Timesheet
 
 
-class TimesheetInventoryItem(SQLModel, table=True):
+class TimesheetInventoryItem(CompanyOwned, table=True):
     """Records company inventory/stock consumed on a timesheet day"""
     __tablename__ = "timesheet_inventory_item"
 

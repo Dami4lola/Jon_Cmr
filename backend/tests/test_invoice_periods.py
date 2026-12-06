@@ -16,6 +16,7 @@ from sqlmodel import SQLModel, Session, create_engine, select
 from sqlalchemy.pool import StaticPool
 
 from app.models import Client, Job, Timesheet, User, Worker
+from tests.helpers import TEST_COMPANY_ID, add_company, company_session  # noqa: E402
 
 
 @pytest.fixture
@@ -27,6 +28,7 @@ def engine():
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     SQLModel.metadata.create_all(engine)
+    add_company(engine)
     return engine
 
 
@@ -42,6 +44,7 @@ def client(engine):
     class FakeManager:
         id = 1
         is_active = True
+        company_id = TEST_COMPANY_ID
         is_manager = True
         is_admin = True
         can_use_estimator = True
@@ -62,7 +65,7 @@ def job_with_two_months(engine):
     is_completed stays False throughout: invoicing a job has nothing to do with
     finishing it.
     """
-    with Session(engine) as session:
+    with company_session(engine) as session:
         customer = Client(name="Acme", phone_number="555-0100", address="1 Main St")
         session.add(customer)
         session.commit()
@@ -180,7 +183,7 @@ class TestPartialBilling:
         A one-hour day still bills four hours, in whichever period it falls - and only
         in that one, so the floor is never charged twice for the same work.
         """
-        with Session(engine) as session:
+        with company_session(engine) as session:
             worker = session.exec(select(Worker)).first()
             session.add(
                 Timesheet(
@@ -277,7 +280,7 @@ class TestPreview:
 
 class TestJobRateOverride:
     def test_invoices_bill_at_the_jobs_labour_rate(self, client, engine, job_with_two_months):
-        with Session(engine) as session:
+        with company_session(engine) as session:
             job = session.get(Job, job_with_two_months)
             job.billable_labour_rate = Decimal("95.00")
             session.add(job)
@@ -292,7 +295,7 @@ class TestJobRateOverride:
         """A later rate change must not rewrite what an issued invoice was priced at."""
         january = create_invoice(client, job_with_two_months, **JANUARY).json()
 
-        with Session(engine) as session:
+        with company_session(engine) as session:
             job = session.get(Job, job_with_two_months)
             job.billable_labour_rate = Decimal("95.00")
             session.add(job)

@@ -18,7 +18,7 @@ Decided:
 |---|---|---|
 | 1 | Fix the review findings | Done: commit `37eb62d` on `tester`. No schema change, so it can deploy any time. |
 | 2 | Clean migration starting point for the new database | Done on the `multitenancy` branch. Never deploy that branch to the live Railway: its migration history doesn't include the live database's revision `0027`. The live app keeps shipping from `tester`. |
-| 3 | Multi-tenancy in the code | Not started |
+| 3 | Multi-tenancy in the code | In progress on `multitenancy`. Done: data model and company separation (`0101_companies`, `app/tenancy.py`). Next: per-company rates in `job_cost.py`, then RLS, branding and S3, the estimator add-on, onboarding and subdomains. |
 | 4 | New Railway project and moving Just Jon in | Not started; the cutover is **[NIGHT]** |
 
 ---
@@ -46,19 +46,23 @@ The baseline matches the models, not necessarily the live database. On the live 
 - **`Company` table:**
   - Identity: `name`, `slug` (unique), `legal_name`, `office_address`, `phone`, `email`, `hst_number`, `logo_s3_key`, `is_active`.
   - Money settings, which replace the constants in `services/job_cost.py`: `hst_rate`, `labour_rate`, `redseal_rate`, `billable_km_rate`, `km_rate_own_vehicle`, `minimum_hours`.
-  - Other: `company_card_digits` (replaces the `COMPANY_CARD_DIGITS` env var) and `invoice_start_number`.
+  - Other: `company_card_digits` (replaces the `COMPANY_CARD_DIGITS` env var). The invoice start number stays in `app_settings`, which is now per company.
   - A new company's defaults equal today's Just Jon values.
 - **`company_id` on every company-owned table**, child tables included, so the RLS rules never need joins. `app_settings` gets a key of `(company_id, key)`.
+  - Except the two pure link tables, `job_worker_link` and `user_role_link`. They only pair two company-owned ids, and the app writes them through relationships, which can't stamp an extra column. Their RLS policy checks the job or user they point at.
 - **Shared by all companies:** `role` and `material_price_cache`.
 - **Numbers count per company:** invoice and estimate numbers are unique within a company. Email and username stay unique across all companies, so login never has to ask which company. Each user belongs to one company.
 - **`User.is_platform_admin`** marks the platform owner, separate from company admins.
 
 ### Keeping each company's data separate
-- **Login tokens** carry `company_id`. In `api/deps.py`, the database session every route already uses sets `SET LOCAL app.current_company_id` for RLS, so routes keep their signatures.
+- **The company comes from the signed-in user's row**, which `get_current_user` already loads on every request, so tokens don't need a company claim. `DBSession` in `api/deps.py` is scoped to that company (and sets `SET LOCAL app.current_company_id` for RLS once that lands), so routes keep their signatures. A suspended company gets a 403.
 - **`app/tenancy.py`** holds two database hooks:
   - One adds the company filter to every query (SQLAlchemy `with_loader_criteria` on a `do_orm_execute` event).
   - One stamps `company_id` on every new row, and refuses to save a row that belongs to another company (a `before_flush` event).
 - **Unfiltered sessions** are used only by login, refresh, password reset, company sign-up, invite acceptance and the SMS scheduler. The scheduler handles one company at a time.
+- **A session with no company refuses to touch company data** (`CompanyScopeError`), so a missed scope fails loudly instead of leaking.
+- **Ids from request bodies** (workers, clients, jobs) are loaded through the scoped session before they are saved, so another company's id is "not found".
+- **Until onboarding and subdomains land**, `/auth/register` and the public quick quote use the only active company, and refuse once there are two.
 - **RLS:** a migration turns RLS on and forces it on every company table. The app connects as a non-superuser role, `app_user`, because Railway's default `postgres` user is a superuser and would bypass RLS. Migrations connect as the owner through `MIGRATION_DATABASE_URL`.
 
 ### Rates and branding per company

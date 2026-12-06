@@ -5,6 +5,7 @@ from sqlmodel import SQLModel, Field, Relationship
 from datetime import date, datetime
 from typing import TYPE_CHECKING, List, Optional
 from enum import Enum
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .job import Job
@@ -20,7 +21,7 @@ class InspectionStatus(str, Enum):
     COMPLETED = "completed"
 
 
-class JobInspection(SQLModel, table=True):
+class JobInspection(CompanyOwned, table=True):
     """Pre or Post inspection for a job"""
     __tablename__ = "job_inspection"
 
@@ -58,7 +59,7 @@ class JobInspection(SQLModel, table=True):
         pass
 
 
-class InspectionPhoto(SQLModel, table=True):
+class InspectionPhoto(CompanyOwned, table=True):
     """Photos attached to an inspection"""
     __tablename__ = "inspection_photo"
 

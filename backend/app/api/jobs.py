@@ -135,6 +135,9 @@ def create_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Client not found",
         )
+    for entry in data.worker_schedule or []:
+        if not session.get(Worker, entry.worker_id):
+            raise HTTPException(status_code=400, detail=f"Worker {entry.worker_id} not found")
 
     # Create job
     job = Job(
@@ -422,6 +425,8 @@ def update_job(
         for entry in data.worker_schedule:
             if not session.get(Worker, entry.worker_id):
                 raise HTTPException(status_code=400, detail=f"Worker {entry.worker_id} not found")
+    if data.client_id is not None and not session.get(Client, data.client_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
 
     # Load job WITHOUT worker_schedule to avoid identity map conflicts on replace
     statement = (

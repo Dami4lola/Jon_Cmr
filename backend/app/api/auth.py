@@ -8,7 +8,6 @@ from pydantic import BaseModel
 from sqlmodel import Session, select
 from sqlalchemy.orm import selectinload
 
-from ..database import get_session
 from ..models import User, Worker, Role
 
 logger = logging.getLogger(__name__)
@@ -17,7 +16,8 @@ from ..services.auth import verify_password, get_password_hash, create_access_to
 from ..services.email import send_password_reset_email
 from ..seed import get_role_by_name
 from ..rate_limit import limiter
-from .deps import DBSession, CurrentUser
+from ..services.companies import only_active_company
+from .deps import DBSession, CurrentUser, UnscopedSession
 
 router = APIRouter()
 
@@ -26,7 +26,7 @@ router = APIRouter()
 @limiter.limit("10/minute;50/hour")
 def login(
     request: Request,
-    session: DBSession,
+    session: UnscopedSession,
     form_data: OAuth2PasswordRequestForm = Depends(),
 ):
     """
@@ -85,7 +85,7 @@ class RegisterResponse(BaseModel):
 @limiter.limit("5/hour")
 def register(
     request: Request,
-    session: DBSession,
+    session: UnscopedSession,
     data: RegisterRequest,
 ):
     """
@@ -109,6 +109,13 @@ def register(
             detail="Email already registered",
         )
 
+    company = only_active_company(session)
+    if company is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Sign-up is closed. Ask your manager for an invite.",
+        )
+
     # Get worker role
     worker_role = get_role_by_name(session, "worker")
     if not worker_role:
@@ -119,6 +126,7 @@ def register(
 
     # Create user
     user = User(
+        company_id=company.id,
         username=data.username,
         email=data.email,
         hashed_password=get_password_hash(data.password),
@@ -131,6 +139,7 @@ def register(
 
     # Create worker profile
     worker = Worker(
+        company_id=company.id,
         user_id=user.id,
         name=data.name,
     )
@@ -181,7 +190,7 @@ def get_current_user_info(
 
 @router.post("/refresh", response_model=Token)
 def refresh_token(
-    session: DBSession,
+    session: UnscopedSession,
     refresh_token: str = Body(..., embed=True),
 ):
     """Refresh access token using refresh token"""
@@ -218,7 +227,7 @@ def refresh_token(
 @limiter.limit("5/hour")
 def forgot_password(
     request: Request,
-    session: DBSession,
+    session: UnscopedSession,
     data: ForgotPasswordRequest,
 ):
     """
@@ -243,7 +252,7 @@ def forgot_password(
 @limiter.limit("10/hour")
 def reset_password(
     request: Request,
-    session: DBSession,
+    session: UnscopedSession,
     data: ResetPasswordRequest,
 ):
     """Reset password using a valid reset token"""

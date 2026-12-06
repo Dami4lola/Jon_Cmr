@@ -4,12 +4,13 @@ Job photo model
 from sqlmodel import SQLModel, Field, Relationship
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .job import Job
 
 
-class JobPhoto(SQLModel, table=True):
+class JobPhoto(CompanyOwned, table=True):
     """Photo attached to a job for reference"""
     __tablename__ = "job_photo"
 

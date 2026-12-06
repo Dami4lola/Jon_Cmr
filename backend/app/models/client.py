@@ -3,12 +3,13 @@ Client model
 """
 from sqlmodel import SQLModel, Field, Relationship
 from typing import TYPE_CHECKING, List
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .job import Job
 
 
-class Client(SQLModel, table=True):
+class Client(CompanyOwned, table=True):
     """Client/customer model"""
     __tablename__ = "client"
 

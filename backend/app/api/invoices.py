@@ -40,6 +40,7 @@ from ..services.job_cost import (  # noqa: F401
     HST_RATE,
 )
 from ..services.job_cost import BILLABLE_KM_RATE as DEFAULT_KM_RATE  # noqa: F401
+from ..services.app_settings import get_setting_value
 from .deps import DBSession, ManagerUser, AdminUser
 
 router = APIRouter()
@@ -245,10 +246,8 @@ def invoice_to_response(invoice: Invoice, job: Job, client: Client) -> InvoiceRe
 
 def generate_invoice_number(session) -> str:
     """Generate unique invoice number: INV-YYYY-NNNN, never below the configured start number"""
-    from ..models.settings import AppSettings
-
-    setting = session.get(AppSettings, "invoice_start_number")
-    floor = int(setting.value) if setting else 1
+    start_number = get_setting_value(session, "invoice_start_number")
+    floor = int(start_number) if start_number else 1
     return next_document_number(
         session, Invoice.invoice_number, f"INV-{date.today().year}-", floor
     )

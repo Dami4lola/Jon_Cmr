@@ -6,6 +6,7 @@ from decimal import Decimal
 from datetime import date, time
 from typing import TYPE_CHECKING, List, Optional
 import datetime as dt
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .client import Client
@@ -25,7 +26,7 @@ class JobWorkerLink(SQLModel, table=True):
     worker_id: int = Field(foreign_key="worker.id", primary_key=True)
 
 
-class JobWorkerSchedule(SQLModel, table=True):
+class JobWorkerSchedule(CompanyOwned, table=True):
     """Day-level worker assignment for a job"""
     __tablename__ = "job_worker_schedule"
 
@@ -34,7 +35,7 @@ class JobWorkerSchedule(SQLModel, table=True):
     date: dt.date = Field(primary_key=True)
 
 
-class Job(SQLModel, table=True):
+class Job(CompanyOwned, table=True):
     """Job/work order model"""
     __tablename__ = "job"
 

@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.estimates import _duration_for_job, _is_redseal_estimate
 from app.models import Estimate, EstimateTask
+from tests.helpers import TEST_COMPANY_ID, add_company, company_session  # noqa: E402
 
 
 class TestDurationForJob:
@@ -76,6 +77,7 @@ def client():
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)
+    add_company(engine)
 
     def override_get_session():
         with Session(engine) as s:
@@ -84,6 +86,7 @@ def client():
     class FakeManager:
         id = 1
         is_active = True
+        company_id = TEST_COMPANY_ID
         is_manager = True
         is_admin = True
         can_use_estimator = True
@@ -142,7 +145,7 @@ def make_estimate(client, **overrides):
 def make_worker(client, username="sam", name="Sam"):
     from app.models import User, Worker
 
-    with Session(client.engine) as session:
+    with company_session(client.engine) as session:
         user = User(username=username, email=f"{username}@example.com", hashed_password="x")
         session.add(user)
         session.commit()

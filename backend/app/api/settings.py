@@ -4,7 +4,7 @@ Application settings API endpoints
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from ..models.settings import AppSettings
+from ..services.app_settings import get_setting_value, set_setting_value
 from .deps import DBSession, ManagerUser
 
 router = APIRouter()
@@ -20,8 +20,8 @@ def get_invoice_start_number(
     current_user: ManagerUser,
 ):
     """Get the configured invoice starting number"""
-    setting = session.get(AppSettings, "invoice_start_number")
-    return {"value": int(setting.value) if setting else 1}
+    value = get_setting_value(session, "invoice_start_number")
+    return {"value": int(value) if value else 1}
 
 
 @router.put("/invoice-start-number")
@@ -31,11 +31,6 @@ def set_invoice_start_number(
     current_user: ManagerUser,
 ):
     """Set the minimum invoice starting number"""
-    setting = session.get(AppSettings, "invoice_start_number")
-    if setting:
-        setting.value = str(data.value)
-    else:
-        setting = AppSettings(key="invoice_start_number", value=str(data.value))
-    session.add(setting)
+    set_setting_value(session, "invoice_start_number", str(data.value))
     session.commit()
-    return {"value": int(setting.value)}
+    return {"value": data.value}

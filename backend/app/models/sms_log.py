@@ -3,9 +3,10 @@ SMS Log model
 """
 from datetime import datetime
 from sqlmodel import SQLModel, Field
+from .company import CompanyOwned
 
 
-class SmsLog(SQLModel, table=True):
+class SmsLog(CompanyOwned, table=True):
     __tablename__ = "sms_log"
 
     id: int | None = Field(default=None, primary_key=True)

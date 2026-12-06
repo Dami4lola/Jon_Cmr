@@ -4,6 +4,7 @@ Worker model
 from sqlmodel import SQLModel, Field, Relationship
 from decimal import Decimal
 from typing import TYPE_CHECKING, List, Optional
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .user import User
@@ -12,7 +13,7 @@ if TYPE_CHECKING:
     from .time_off_request import TimeOffRequest
 
 
-class Worker(SQLModel, table=True):
+class Worker(CompanyOwned, table=True):
     """Worker profile linked to a user"""
     __tablename__ = "worker"
 

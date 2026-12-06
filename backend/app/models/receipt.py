@@ -5,12 +5,13 @@ from sqlmodel import SQLModel, Field, Relationship
 from decimal import Decimal
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .timesheet import Timesheet
 
 
-class Receipt(SQLModel, table=True):
+class Receipt(CompanyOwned, table=True):
     """Receipt image model — images stored in AWS S3"""
     __tablename__ = "receipt"
 

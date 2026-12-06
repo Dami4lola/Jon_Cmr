@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import SQLModel, Session, create_engine
 from sqlalchemy.pool import StaticPool
+from tests.helpers import TEST_COMPANY_ID, add_company, company_session  # noqa: E402
 
 
 # Mirrors the role predicates on models.User; keep in sync when new ones are added, or
@@ -19,6 +20,7 @@ from sqlalchemy.pool import StaticPool
 class FakeManager:
     id = 1
     is_active = True
+    company_id = TEST_COMPANY_ID
     is_manager = True
     is_admin = True
     can_use_estimator = True
@@ -28,6 +30,7 @@ class FakeEstimator:
     """An estimator who is not a manager - the account this feature exists for."""
     id = 2
     is_active = True
+    company_id = TEST_COMPANY_ID
     is_manager = False
     is_admin = False
     can_use_estimator = True
@@ -41,6 +44,7 @@ def build_client(user):
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)
+    add_company(engine)
 
     def override_get_session():
         with Session(engine) as s:

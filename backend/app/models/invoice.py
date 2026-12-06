@@ -1,11 +1,13 @@
 """
 Invoice model
 """
+from sqlalchemy import UniqueConstraint
 from sqlmodel import SQLModel, Field, Relationship
 from decimal import Decimal
 from datetime import date
 from typing import TYPE_CHECKING, Optional
 from enum import Enum
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .job import Job
@@ -18,16 +20,17 @@ class InvoiceStatus(str, Enum):
     OVERDUE = "overdue"
 
 
-class Invoice(SQLModel, table=True):
+class Invoice(CompanyOwned, table=True):
     """Invoice model"""
     __tablename__ = "invoice"
+    __table_args__ = (UniqueConstraint("company_id", "invoice_number", name="uq_invoice_company_number"),)
 
     id: int | None = Field(default=None, primary_key=True)
     # Not unique: a job is billed as many times as it takes. Progress invoices carve
     # the job up by billing period, and a timesheet's single date puts it in exactly
     # one of them.
     job_id: int = Field(foreign_key="job.id", index=True)
-    invoice_number: str = Field(unique=True, index=True, max_length=20)
+    invoice_number: str = Field(index=True, max_length=20)
 
     # Dates
     created_date: date = Field(default_factory=date.today)

@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.estimates import _calculate_estimate_amounts
 from app.schemas.estimate import EstimateTaskCreate, EstimateEquipmentRowCreate, EstimateMaterialRowCreate
+from tests.helpers import TEST_COMPANY_ID, add_company, company_session  # noqa: E402
 
 
 def _task(phase, hours, heavy=False, redseal=False):
@@ -234,6 +235,7 @@ def client():
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)
+    add_company(engine)
 
     def override_get_session():
         with Session(engine) as s:
@@ -244,6 +246,7 @@ def client():
     class FakeManager:
         id = 1
         is_active = True
+        company_id = TEST_COMPANY_ID
         is_manager = True
         is_admin = True
         can_use_estimator = True

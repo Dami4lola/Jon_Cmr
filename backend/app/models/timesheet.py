@@ -5,6 +5,7 @@ from sqlmodel import SQLModel, Field, Relationship
 from decimal import Decimal
 import datetime as dt
 from typing import TYPE_CHECKING, List, Optional
+from .company import CompanyOwned
 
 if TYPE_CHECKING:
     from .worker import Worker
@@ -13,7 +14,7 @@ if TYPE_CHECKING:
     from .timesheet_inventory_item import TimesheetInventoryItem
 
 
-class Timesheet(SQLModel, table=True):
+class Timesheet(CompanyOwned, table=True):
     """Timesheet/work log model"""
     __tablename__ = "timesheet"
 

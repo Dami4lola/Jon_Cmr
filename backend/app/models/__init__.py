@@ -1,6 +1,7 @@
 """
 SQLModel database models
 """
+from .company import Company, CompanyOwned
 from .role import Role, UserRoleLink
 from .user import User
 from .worker import Worker
@@ -27,6 +28,8 @@ from .estimate import (
 )
 
 __all__ = [
+    "Company",
+    "CompanyOwned",
     "Role",
     "UserRoleLink",
     "User",

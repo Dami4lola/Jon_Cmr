@@ -10,9 +10,10 @@ if TYPE_CHECKING:
     from .worker import Worker
 
 from .role import UserRoleLink
+from .company import CompanyOwned
 
 
-class User(SQLModel, table=True):
+class User(CompanyOwned, table=True):
     """User model for authentication"""
     __tablename__ = "user"
 
@@ -21,6 +22,8 @@ class User(SQLModel, table=True):
     email: str = Field(unique=True, index=True, max_length=255)
     hashed_password: str
     is_active: bool = Field(default=True)
+    # The platform owner, who manages companies; separate from a company's own admins.
+    is_platform_admin: bool = Field(default=False)
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
     # Relationships

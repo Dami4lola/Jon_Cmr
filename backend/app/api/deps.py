@@ -8,7 +8,8 @@ from sqlmodel import Session, select
 from sqlalchemy.orm import selectinload
 
 from ..database import get_session
-from ..models import User, Worker
+from ..tenancy import allow_all_companies, scope_to_company
+from ..models import Company, User, Worker
 from ..services.auth import decode_token
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
@@ -39,11 +40,12 @@ def get_current_user(
     if payload.get("type") != "access":
         raise credentials_exception
 
-    # Get user with roles loaded
+    # The user's own row says which company the rest of the request belongs to.
     statement = (
         select(User)
         .where(User.id == user_id)
         .options(selectinload(User.roles))
+        .execution_options(all_companies=True)
     )
     user = session.exec(statement).first()
 
@@ -59,6 +61,27 @@ def get_current_user(
     return user
 
 
+def get_company_session(
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> Session:
+    """The request's session, limited to the signed-in user's company."""
+    company = session.get(Company, current_user.company_id)
+    if company is None or not company.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This company's account is suspended",
+        )
+    return scope_to_company(session, current_user.company_id)
+
+
+def get_unscoped_session(
+    session: Annotated[Session, Depends(get_session)],
+) -> Session:
+    """For routes that run before a company is known: login, refresh, password reset, sign-up."""
+    return allow_all_companies(session)
+
+
 def get_current_active_user(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> User:
@@ -69,7 +92,7 @@ def get_current_active_user(
 
 
 def get_current_worker(
-    session: Annotated[Session, Depends(get_session)],
+    session: Annotated[Session, Depends(get_company_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> Worker:
     """Get the worker profile for the current user"""
@@ -146,4 +169,5 @@ CurrentWorker = Annotated[Worker, Depends(get_current_worker)]
 ManagerUser = Annotated[User, Depends(require_manager)]
 AdminUser = Annotated[User, Depends(require_admin)]
 EstimatorUser = Annotated[User, Depends(require_estimator_access)]
-DBSession = Annotated[Session, Depends(get_session)]
+DBSession = Annotated[Session, Depends(get_company_session)]
+UnscopedSession = Annotated[Session, Depends(get_unscoped_session)]
