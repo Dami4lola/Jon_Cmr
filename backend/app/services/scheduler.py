@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from ..config import settings
 from ..database import engine
-from ..models import Company, Job, SmsLog
+from ..models import ACTIVE_COMPANY_STATUSES, Company, Job, SmsLog
 from ..tenancy import scope_to_company
 from .sms import send_job_reminder
 
@@ -23,7 +23,7 @@ scheduler = BackgroundScheduler()
 def check_and_send_reminders():
     """Send SMS reminders for every active company's upcoming jobs, one company at a time."""
     with Session(engine) as session:
-        company_ids = session.exec(select(Company.id).where(Company.is_active == True)).all()  # noqa: E712
+        company_ids = session.exec(select(Company.id).where(Company.status.in_(ACTIVE_COMPANY_STATUSES))).all()
     for company_id in company_ids:
         try:
             _send_company_reminders(company_id)

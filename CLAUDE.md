@@ -74,6 +74,7 @@ Alembic alone builds the database: `start.sh` (and the `Procfile`) run `alembic 
 
 - New migrations go after `0100_baseline` and need no existence checks. `tests/test_migrations.py` fails if the migrated schema drifts from the models, so add a migration in the same commit as any model change.
 - Guard `op.alter_column(type_=...)` with `conn.dialect.name != "sqlite"` (see `alembic/legacy/0025`). SQLite also doesn't enforce numeric precision, so a passing test doesn't prove Postgres will accept the value.
+- On Postgres, `0102_row_level_security` forces row-level security on every table except `role`, `material_price_cache`, `plan`, `feature` and `plan_feature`. A migration that adds a table must also enable and force RLS on it and add a `tenant_isolation` policy (copy `0102`). `tests/test_rls.py` fails until it does; it runs only against Postgres: `TEST_POSTGRES_URL=postgresql://obatek:obatek_password@127.0.0.1:5433/postgres pytest tests/test_rls.py`. The app connects as a superuser until it switches to `app_user`, and superusers aren't subject to RLS.
 - This history doesn't connect to the live Railway database, which is at legacy revision `0027`. Never deploy this branch to it; the live app ships from `tester`.
 
 ### Frontend (`frontend/src/`)

@@ -1,18 +1,29 @@
 """
 Shared setup for tests that build their own in-memory database.
 """
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from app.models import Company
+from app.models import Company, Plan
+from app.models.plan import STANDARD_PLAN
 from app.services.job_cost import CompanyRates
 from app.tenancy import scope_to_company
 
 TEST_COMPANY_ID = 1
 
 
-def add_company(engine, company_id: int = TEST_COMPANY_ID, slug: str = "test-co") -> int:
+def standard_plan_id(session: Session) -> int:
+    """The standard plan, created the first time a test database needs it (0102 seeds it for real)."""
+    plan = session.exec(select(Plan).where(Plan.code == STANDARD_PLAN)).first()
+    if plan is None:
+        plan = Plan(code=STANDARD_PLAN, name="Standard")
+        session.add(plan)
+        session.flush()
+    return plan.id
+
+
+def add_company(engine, company_id: int = TEST_COMPANY_ID, slug: str = "test-co", **fields) -> int:
     with Session(engine) as session:
-        session.add(Company(id=company_id, name=f"Company {slug}", slug=slug))
+        session.add(Company(id=company_id, name=f"Company {slug}", slug=slug, plan_id=standard_plan_id(session), **fields))
         session.commit()
     return company_id
 

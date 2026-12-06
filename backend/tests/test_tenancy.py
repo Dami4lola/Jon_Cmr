@@ -180,7 +180,7 @@ class TestCompanyAccess:
     def test_a_suspended_company_is_locked_out(self, client, engine, two_companies):
         alpha, bravo = two_companies
         with Session(engine) as session:
-            session.get(Company, COMPANY_B).is_active = False
+            session.get(Company, COMPANY_B).status = "suspended"
             session.commit()
 
         assert client.get("/api/jobs/", headers=bravo["manager"]).status_code == 403

@@ -30,7 +30,7 @@ from app.api import estimates as estimates_api  # noqa: E402
 from app.models import Client, Company, Job, Role, Timesheet, User, Worker  # noqa: E402
 from app.seed import ROLES  # noqa: E402
 from app.services.auth import get_password_hash  # noqa: E402
-from tests.helpers import company_session  # noqa: E402
+from tests.helpers import company_session, standard_plan_id  # noqa: E402
 
 PASSWORD = "secret-password"
 TODAY = date.today().isoformat()
@@ -43,7 +43,7 @@ def engine():
     with Session(engine) as session:
         session.add_all(Role(**role) for role in ROLES)
         session.add(Company(
-            id=1, name="Pricey Co", slug="pricey",
+            id=1, name="Pricey Co", slug="pricey", plan_id=standard_plan_id(session),
             hst_rate=Decimal("0.15"), labour_rate=Decimal("90.00"), redseal_rate=Decimal("120.00"),
             billable_km_rate=Decimal("2.00"), km_rate_own_vehicle=Decimal("1.00"), minimum_hours=Decimal("3"),
         ))

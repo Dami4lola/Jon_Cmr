@@ -18,7 +18,7 @@ Decided:
 |---|---|---|
 | 1 | Fix the review findings | Done: commit `37eb62d` on `tester`. No schema change, so it can deploy any time. |
 | 2 | Clean migration starting point for the new database | Done on the `multitenancy` branch. Never deploy that branch to the live Railway: its migration history doesn't include the live database's revision `0027`. The live app keeps shipping from `tester`. |
-| 3 | Multi-tenancy in the code | In progress on `multitenancy`. Done: data model and company separation (`0101_companies`, `app/tenancy.py`); per-company rates in `job_cost.py` and `GET /api/company`. Next: RLS, then branding, distance and S3, the estimator add-on, onboarding and subdomains. |
+| 3 | Multi-tenancy in the code | In progress on `multitenancy`. Done: data model and company separation (`0101_companies`, `app/tenancy.py`); per-company rates in `job_cost.py` and `GET /api/company`; sessions with 15-minute access tokens, silent refresh and a 30-minute idle sign-out; RLS, roles and pre-login functions in Postgres (`0102_row_level_security`, tested by `tests/test_rls.py`). Next: the app connects as `app_user` and uses the token tables, then composite foreign keys, then branding, distance and S3, the estimator add-on, onboarding and subdomains. |
 | 4 | New Railway project and moving Just Jon in | Not started; the cutover is **[NIGHT]** |
 
 ---
@@ -44,7 +44,8 @@ The baseline matches the models, not necessarily the live database. On the live 
 
 ### Data model
 - **`Company` table:**
-  - Identity: `name`, `slug` (unique), `legal_name`, `office_address`, `phone`, `email`, `hst_number`, `logo_s3_key`, `is_active`.
+  - Identity: `name`, `slug` (unique), `legal_name`, `office_address`, `phone`, `email`, `hst_number`, `logo_s3_key`.
+  - `status` (`trial`, `active`, `suspended`, `cancelled`; only the first two can sign in), `timezone` (checked against Postgres's list; `company_today()` gives the company's date), `settings` (jsonb, for minor options only) and `plan_id`.
   - Money settings, which replace the constants in `services/job_cost.py`: `hst_rate`, `labour_rate`, `redseal_rate`, `billable_km_rate`, `km_rate_own_vehicle`, `minimum_hours`.
   - Other: `company_card_digits` (replaces the `COMPANY_CARD_DIGITS` env var). The invoice start number stays in `app_settings`, which is now per company.
   - A new company's defaults equal today's Just Jon values.
@@ -63,7 +64,7 @@ The baseline matches the models, not necessarily the live database. On the live 
 - **A session with no company refuses to touch company data** (`CompanyScopeError`), so a missed scope fails loudly instead of leaking.
 - **Ids from request bodies** (workers, clients, jobs) are loaded through the scoped session before they are saved, so another company's id is "not found".
 - **Until onboarding and subdomains land**, `/auth/register` and the public quick quote use the only active company, and refuse once there are two.
-- **RLS:** a migration turns RLS on and forces it on every company table. The app connects as a non-superuser role, `app_user`, because Railway's default `postgres` user is a superuser and would bypass RLS. Migrations connect as the owner through `MIGRATION_DATABASE_URL`.
+- **RLS:** `0102_row_level_security` turns RLS on and forces it on every company table, with a `tenant_isolation` policy on `current_company_id()`. Work done before sign-in (login, password reset, public pages by slug, the scheduler's company list) goes through `SECURITY DEFINER` functions owned by `auth_lookup`, a role that can't log in and reads only the columns those functions return. Company sign-up gets its function with onboarding. Platform admin actions will also be definer functions, not a second owner connection. Ids stay integers; email stays unique across companies, so forgot-password stays by email. The app connects as a non-superuser role, `app_user`, because Railway's default `postgres` user is a superuser and would bypass RLS. Migrations connect as the owner through `MIGRATION_DATABASE_URL`.
 
 ### Rates and branding per company
 - **`job_cost.py`:** a `CompanyRates` object built from the company replaces the module-level constants. The rate lookup is unchanged except its last step: job, then estimate, then company.
