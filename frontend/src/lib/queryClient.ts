@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { createSyncStoragePersister } from '@tanstack/query-sync-storage-persister';
-import axios from 'axios';
 import api from '../api/client';
+import { rejectionMessage, shouldRetryLater } from './offlineErrors';
 import { pendingInspectionsQueryKey, sendPendingInspections } from './offlineInspections';
 
 export const queryClient = new QueryClient({
@@ -25,8 +25,9 @@ export const persister = createSyncStoragePersister({
   key: 'obatek-query-cache',
 });
 
-// Mutation queue for offline support
-const MUTATION_QUEUE_KEY = 'obatek-mutation-queue';
+export const MUTATION_QUEUE_KEY = 'obatek-mutation-queue';
+const OFFLINE_RETRY_INTERVAL_MS = 60_000;
+export const MUTATION_QUEUE_CHANGED_EVENT = 'obatek-mutation-queue-changed';
 
 export interface QueuedMutation {
   id: string;
@@ -34,19 +35,21 @@ export interface QueuedMutation {
   method: 'POST' | 'PUT' | 'DELETE';
   data?: unknown;
   timestamp: number;
-  retryCount?: number;
+  rejectionReason?: string;
+}
+
+function writeMutationQueue(queue: QueuedMutation[]) {
+  localStorage.setItem(MUTATION_QUEUE_KEY, JSON.stringify(queue));
+  window.dispatchEvent(new Event(MUTATION_QUEUE_CHANGED_EVENT));
 }
 
 export function addToMutationQueue(mutation: Omit<QueuedMutation, 'id' | 'timestamp'>) {
-  const queue = getMutationQueue();
   const newMutation: QueuedMutation = {
     ...mutation,
     id: crypto.randomUUID(),
     timestamp: Date.now(),
-    retryCount: 0,
   };
-  queue.push(newMutation);
-  localStorage.setItem(MUTATION_QUEUE_KEY, JSON.stringify(queue));
+  writeMutationQueue([...getMutationQueue(), newMutation]);
   return newMutation;
 }
 
@@ -60,93 +63,86 @@ export function getMutationQueue(): QueuedMutation[] {
 }
 
 export function removeFromMutationQueue(id: string) {
-  const queue = getMutationQueue().filter((m) => m.id !== id);
-  localStorage.setItem(MUTATION_QUEUE_KEY, JSON.stringify(queue));
+  writeMutationQueue(getMutationQueue().filter((m) => m.id !== id));
 }
 
 export function clearMutationQueue() {
   localStorage.removeItem(MUTATION_QUEUE_KEY);
+  window.dispatchEvent(new Event(MUTATION_QUEUE_CHANGED_EVENT));
 }
 
-type MutationOutcome = 'sent' | 'offline' | 'rejected';
+function setMutationRejectionReason(id: string, rejectionReason: string | undefined) {
+  writeMutationQueue(getMutationQueue().map((m) => (m.id === id ? { ...m, rejectionReason } : m)));
+}
 
-// A request that never got a response leaves the mutation queued without spending a
-// retry: a worker on a patchy site connection must not lose a timesheet that way.
+type MutationOutcome = 'sent' | 'retry-later' | 'rejected';
+
+async function sendMutation(mutation: QueuedMutation) {
+  switch (mutation.method) {
+    case 'POST':
+      await api.post(mutation.endpoint, mutation.data);
+      break;
+    case 'PUT':
+      await api.put(mutation.endpoint, mutation.data);
+      break;
+    case 'DELETE':
+      await api.delete(mutation.endpoint);
+      break;
+  }
+}
+
+// A refused change stays on the device with the server's reason until the worker sends
+// it again or deletes it; nothing saved offline is ever dropped automatically.
 async function processMutation(mutation: QueuedMutation): Promise<MutationOutcome> {
   try {
-    switch (mutation.method) {
-      case 'POST':
-        await api.post(mutation.endpoint, mutation.data);
-        break;
-      case 'PUT':
-        await api.put(mutation.endpoint, mutation.data);
-        break;
-      case 'DELETE':
-        await api.delete(mutation.endpoint);
-        break;
-    }
+    await sendMutation(mutation);
+    removeFromMutationQueue(mutation.id);
     return 'sent';
   } catch (error) {
     if (import.meta.env.DEV) {
       console.error(`Failed to process mutation ${mutation.id}:`, error);
     }
-    return axios.isAxiosError(error) && !error.response ? 'offline' : 'rejected';
+    if (shouldRetryLater(error)) return 'retry-later';
+    setMutationRejectionReason(mutation.id, rejectionMessage(error, 'The server refused this change.'));
+    return 'rejected';
   }
 }
 
-export async function processMutationQueue(): Promise<{
-  processed: number;
-  failed: number;
-  discarded: number;
-}> {
-  const queue = getMutationQueue();
-  if (queue.length === 0) {
-    return { processed: 0, failed: 0, discarded: 0 };
-  }
+export async function processMutationQueue(): Promise<{ processed: number; rejected: number }> {
+  const waiting = getMutationQueue().filter((m) => !m.rejectionReason);
+  const result = { processed: 0, rejected: 0 };
 
-  let processed = 0;
-  let failed = 0;
-  let discarded = 0;
-  const MAX_RETRIES = 3;
-
-  for (const mutation of queue) {
+  for (const mutation of waiting) {
     const outcome = await processMutation(mutation);
-
-    if (outcome === 'sent') {
-      removeFromMutationQueue(mutation.id);
-      processed++;
-    } else if (outcome === 'offline') {
-      failed++;
-      break;
-    } else {
-      const retryCount = (mutation.retryCount || 0) + 1;
-      failed++;
-      if (retryCount >= MAX_RETRIES) {
-        removeFromMutationQueue(mutation.id);
-        discarded++;
-      } else {
-        const updatedQueue = getMutationQueue().map((m) =>
-          m.id === mutation.id ? { ...m, retryCount } : m
-        );
-        localStorage.setItem(MUTATION_QUEUE_KEY, JSON.stringify(updatedQueue));
-      }
-    }
+    if (outcome === 'retry-later') break;
+    if (outcome === 'sent') result.processed++;
+    else result.rejected++;
   }
 
-  if (processed > 0) {
+  if (result.processed > 0) {
     queryClient.invalidateQueries();
   }
+  return result;
+}
 
-  return { processed, failed, discarded };
+// Clearing the refusal first puts the change back in the automatic queue, so if there is
+// no signal right now it still goes out once there is.
+export async function retryQueuedMutation(id: string): Promise<MutationOutcome | 'missing'> {
+  const mutation = getMutationQueue().find((m) => m.id === id);
+  if (!mutation) return 'missing';
+  setMutationRejectionReason(id, undefined);
+  const outcome = await processMutation({ ...mutation, rejectionReason: undefined });
+  if (outcome === 'sent') queryClient.invalidateQueries();
+  return outcome;
 }
 
 let syncInProgress = false;
 
-function alertDiscardedTimesheets(discarded: number) {
-  if (discarded === 0) return;
+function alertRefusedWork(refusedCount: number) {
+  if (refusedCount === 0) return;
   alert(
-    `${discarded} change(s) saved while offline were rejected by the server and could not be sent. ` +
-      'Please check your timesheets and re-enter anything missing.'
+    `The server refused ${refusedCount} item(s) saved on this device. They are still saved: ` +
+      'check "Saved on this device" on the Dashboard and Inspections pages.'
   );
 }
 
@@ -156,14 +152,16 @@ async function sendSavedInspections() {
     queryClient.invalidateQueries({ queryKey: ['inspections'] });
     queryClient.invalidateQueries({ queryKey: pendingInspectionsQueryKey });
   }
+  return result;
 }
 
 export async function syncOfflineWork() {
   if (syncInProgress) return;
   syncInProgress = true;
   try {
-    alertDiscardedTimesheets((await processMutationQueue()).discarded);
-    await sendSavedInspections();
+    const timesheetResult = await processMutationQueue();
+    const inspectionResult = await sendSavedInspections();
+    alertRefusedWork(timesheetResult.rejected + inspectionResult.rejected);
   } catch (error) {
     if (import.meta.env.DEV) {
       console.error('Error sending work saved offline:', error);
@@ -173,19 +171,22 @@ export async function syncOfflineWork() {
   }
 }
 
+// The online event never fires when the phone has a weak signal or the server was down,
+// so saved work is also retried on a timer.
 export function setupOfflineSync() {
+  const retryWhenOnline = () => {
+    if (navigator.onLine) syncOfflineWork();
+  };
   window.addEventListener('online', syncOfflineWork);
-
-  if (navigator.onLine) {
-    syncOfflineWork();
-  }
+  const retryTimer = window.setInterval(retryWhenOnline, OFFLINE_RETRY_INTERVAL_MS);
+  retryWhenOnline();
 
   return () => {
     window.removeEventListener('online', syncOfflineWork);
+    window.clearInterval(retryTimer);
   };
 }
 
-// Helper to queue a mutation when offline
 export function queueMutationIfOffline(
   endpoint: string,
   method: 'POST' | 'PUT' | 'DELETE',
@@ -193,7 +194,7 @@ export function queueMutationIfOffline(
 ): boolean {
   if (!navigator.onLine) {
     addToMutationQueue({ endpoint, method, data });
-    return true; // Queued
+    return true;
   }
-  return false; // Not queued, proceed with regular API call
+  return false;
 }

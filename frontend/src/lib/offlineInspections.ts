@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { inspectionsApi } from '../api/inspections';
+import { rejectionMessage, shouldRetryLater } from './offlineErrors';
 import type { InspectionCreate } from '../types';
 
 const OFFLINE_DATABASE_NAME = 'obatek-offline';
@@ -153,24 +154,12 @@ export async function listPendingInspectionSummaries(): Promise<PendingInspectio
   return (await getAllPendingInspections()).map(toSummary);
 }
 
-// Signal loss, an expired login and server outages say nothing about the inspection
-// itself, so it stays queued for the next attempt instead of being marked as refused.
-function shouldRetryLater(error: unknown): boolean {
-  if (!axios.isAxiosError(error) || !error.response) return true;
-  const status = error.response.status;
-  return status === 401 || status === 408 || status === 429 || status >= 500;
-}
-
-function rejectionMessage(error: unknown): string {
-  if (axios.isAxiosError(error)) {
-    const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail;
-    if (typeof detail === 'string') return detail;
-  }
-  return 'The server refused this inspection.';
+function inspectionRejectionMessage(error: unknown): string {
+  return rejectionMessage(error, 'The server refused this inspection.');
 }
 
 function isAlreadyCreated(error: unknown): boolean {
-  return axios.isAxiosError(error) && error.response?.status === 400 && rejectionMessage(error).includes('already exists');
+  return axios.isAxiosError(error) && error.response?.status === 400 && inspectionRejectionMessage(error).includes('already exists');
 }
 
 // A create whose response was lost to bad signal has still gone through, and the server
@@ -216,7 +205,7 @@ async function sendPendingInspection(pending: PendingInspection): Promise<SendOu
     return { status: 'sent', inspectionId: current.serverInspectionId! };
   } catch (error) {
     if (shouldRetryLater(error)) return { status: 'retry-later' };
-    await putPendingInspection({ ...current, rejectionReason: rejectionMessage(error) });
+    await putPendingInspection({ ...current, rejectionReason: inspectionRejectionMessage(error) });
     return { status: 'rejected' };
   }
 }

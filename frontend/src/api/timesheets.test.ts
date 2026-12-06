@@ -4,7 +4,7 @@ const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('./client', () => ({ default: { post, put: vi.fn(), delete: vi.fn() } }));
 
 import { timesheetsApi } from './timesheets';
-import { clearMutationQueue, getMutationQueue, processMutationQueue } from '../lib/queryClient';
+import { clearMutationQueue, getMutationQueue, processMutationQueue, retryQueuedMutation } from '../lib/queryClient';
 import type { TimesheetCreate } from '../types';
 
 const timesheet = {
@@ -15,7 +15,9 @@ const timesheet = {
 } as unknown as TimesheetCreate;
 
 const networkError = () => Object.assign(new Error('Network Error'), { isAxiosError: true });
-const rejection = () => Object.assign(new Error('Forbidden'), { isAxiosError: true, response: { status: 403 } });
+const httpError = (status: number, detail: string) =>
+  Object.assign(new Error('Forbidden'), { isAxiosError: true, response: { status, data: { detail } } });
+const rejection = () => httpError(403, 'Not assigned to this job');
 
 function setOnline(online: boolean) {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
@@ -60,7 +62,8 @@ describe('offline timesheet submission', () => {
       await processMutationQueue();
     }
 
-    expect(getMutationQueue()).toMatchObject([{ endpoint: '/timesheets/', retryCount: 0 }]);
+    expect(getMutationQueue()).toHaveLength(1);
+    expect(getMutationQueue()[0].rejectionReason).toBeUndefined();
   });
 
   it('sends a queued timesheet once the connection is back', async () => {
@@ -70,22 +73,60 @@ describe('offline timesheet submission', () => {
 
     const result = await processMutationQueue();
 
-    expect(result).toMatchObject({ processed: 1, discarded: 0 });
+    expect(result).toEqual({ processed: 1, rejected: 0 });
     expect(post).toHaveBeenCalledWith('/timesheets/', timesheet);
     expect(getMutationQueue()).toHaveLength(0);
   });
 
-  it('reports a timesheet the server keeps rejecting as discarded', async () => {
+  it('keeps a timesheet the server refuses, with the reason, and stops sending it automatically', async () => {
     setOnline(false);
     await timesheetsApi.createOrQueue(timesheet);
     post.mockRejectedValue(rejection());
 
-    const results = [];
-    for (let attempt = 0; attempt < 3; attempt++) {
-      results.push(await processMutationQueue());
+    expect(await processMutationQueue()).toEqual({ processed: 0, rejected: 1 });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await processMutationQueue();
     }
 
-    expect(results.map((r) => r.discarded)).toEqual([0, 0, 1]);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(getMutationQueue()).toMatchObject([{ data: timesheet, rejectionReason: 'Not assigned to this job' }]);
+  });
+
+  it('sends a refused timesheet again when the worker asks to', async () => {
+    setOnline(false);
+    await timesheetsApi.createOrQueue(timesheet);
+    post.mockRejectedValueOnce(rejection());
+    await processMutationQueue();
+    post.mockResolvedValue({ data: { id: 2 } });
+
+    expect(await retryQueuedMutation(getMutationQueue()[0].id)).toBe('sent');
+    expect(getMutationQueue()).toHaveLength(0);
+  });
+
+  it('waits for the next login rather than marking an expired session as refused', async () => {
+    setOnline(false);
+    await timesheetsApi.createOrQueue(timesheet);
+    post.mockRejectedValue(httpError(401, 'Could not validate credentials'));
+
+    expect(await processMutationQueue()).toEqual({ processed: 0, rejected: 0 });
+    expect(getMutationQueue()[0].rejectionReason).toBeUndefined();
+  });
+
+  it('saves the timesheet on the device when the signal is too weak for the request to finish', async () => {
+    setOnline(true);
+    post.mockRejectedValue(networkError());
+
+    const result = await timesheetsApi.createOrQueue(timesheet);
+
+    expect(result).toBeNull();
+    expect(getMutationQueue()).toMatchObject([{ endpoint: '/timesheets/', data: timesheet }]);
+  });
+
+  it('shows a refusal straight away when online, leaving the form for the worker to fix', async () => {
+    setOnline(true);
+    post.mockRejectedValue(rejection());
+
+    await expect(timesheetsApi.createOrQueue(timesheet)).rejects.toThrow('Forbidden');
     expect(getMutationQueue()).toHaveLength(0);
   });
 });

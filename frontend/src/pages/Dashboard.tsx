@@ -10,6 +10,7 @@ import { timesheetsApi } from '../api/timesheets';
 import { timeOffApi } from '../api/timeOff';
 import { authApi } from '../api/auth';
 import { useAuthStore } from '../store/authStore';
+import { PendingTimesheets } from '../components/PendingTimesheets';
 import { formatCurrency, formatDate, getCoworkerSchedule, formatShortDate } from '../lib/utils';
 import type { TimesheetCreate, Timesheet, TimeOffRequest, PayoutPreview } from '../types';
 
@@ -79,7 +80,7 @@ export function Dashboard() {
         const receiptNote = receiptFilesRef.current.length > 0
           ? ' Receipts need a connection, so add them to this timesheet once you are back online.'
           : '';
-        alert(`You are offline. This timesheet is saved on this device and will be sent when you reconnect.${receiptNote}`);
+        alert(`This timesheet is saved on this device and will send by itself when there's signal.${receiptNote}`);
         return null;
       }
       const filesToUpload = receiptFilesRef.current;
@@ -278,6 +279,8 @@ export function Dashboard() {
           </button>
         </div>
       </div>
+
+      <PendingTimesheets jobs={jobs} />
 
       {/* Change Password Modal */}
       {showChangePassword && (

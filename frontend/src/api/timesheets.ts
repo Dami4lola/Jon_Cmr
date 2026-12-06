@@ -1,5 +1,6 @@
 import api from './client';
-import { queueMutationIfOffline } from '../lib/queryClient';
+import { addToMutationQueue, queueMutationIfOffline } from '../lib/queryClient';
+import { shouldRetryLater } from '../lib/offlineErrors';
 import type {
   PayoutPreview, Timesheet, TimesheetCreate, Receipt, InventoryItem, InventoryItemCreate } from '../types';
 
@@ -26,14 +27,22 @@ export const timesheetsApi = {
     return response.data;
   },
 
-  // Returns null when the device is offline and the timesheet was saved locally;
-  // it is sent automatically when the connection comes back.
+  // Returns null when the timesheet was saved on the device instead: no connection, a
+  // signal too weak to finish the request, an expired login or a server outage. It is
+  // sent automatically later. A refusal of the timesheet itself is thrown, so the worker
+  // can fix the form that is still on screen.
   createOrQueue: async (data: TimesheetCreate): Promise<Timesheet | null> => {
     if (queueMutationIfOffline('/timesheets/', 'POST', data)) {
       return null;
     }
-    const response = await api.post('/timesheets/', data);
-    return response.data;
+    try {
+      const response = await api.post('/timesheets/', data);
+      return response.data;
+    } catch (error) {
+      if (!shouldRetryLater(error)) throw error;
+      addToMutationQueue({ endpoint: '/timesheets/', method: 'POST', data });
+      return null;
+    }
   },
 
   update: async (id: number, data: Partial<TimesheetCreate> & { minimum_hours_override?: number | null }): Promise<Timesheet> => {
