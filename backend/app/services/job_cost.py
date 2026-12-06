@@ -25,6 +25,11 @@ trip for HQ days, while cost did neither. Both were changed deliberately on requ
 an HQ day involves no drive, and a worker who files two timesheets in a day made two
 trips. tests/test_invoice_characterization.py was re-baselined in the same commit.
 
+Rates belong to the company. CompanyRates.for_company reads them off the company row;
+the module constants below are the values a new company starts with (today's Just Jon
+rates), and the default when a function is called without a company, as unit tests do.
+API routes always pass the signed-in company's rates.
+
 Cost-side invariant, for the same set of timesheets:
 
     financials.total_cost - company_materials_cost == payroll.grand_total
@@ -34,7 +39,7 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable
 
-from ..models import Invoice, Job, Timesheet, Worker
+from ..models import Company, Invoice, Job, Timesheet, Worker
 
 KM_RATE_OWN_VEHICLE = Decimal("0.85")
 # There is no company-truck rate: a truck day reimburses no travel, because the
@@ -49,6 +54,39 @@ REDSEAL_RATE = Decimal("100.00")
 BILLABLE_KM_RATE = Decimal("1.50")
 
 CENTS = Decimal("0.01")
+
+
+@dataclass(frozen=True)
+class CompanyRates:
+    """One company's money settings: what it pays for travel and what it bills."""
+
+    hst_rate: Decimal
+    labour_rate: Decimal
+    redseal_rate: Decimal
+    billable_km_rate: Decimal
+    km_rate_own_vehicle: Decimal
+    minimum_hours: Decimal
+
+    @classmethod
+    def for_company(cls, company: Company) -> "CompanyRates":
+        return cls(
+            hst_rate=company.hst_rate,
+            labour_rate=company.labour_rate,
+            redseal_rate=company.redseal_rate,
+            billable_km_rate=company.billable_km_rate,
+            km_rate_own_vehicle=company.km_rate_own_vehicle,
+            minimum_hours=company.minimum_hours,
+        )
+
+
+DEFAULT_RATES = CompanyRates(
+    hst_rate=HST_RATE,
+    labour_rate=LABOUR_RATE,
+    redseal_rate=REDSEAL_RATE,
+    billable_km_rate=BILLABLE_KM_RATE,
+    km_rate_own_vehicle=KM_RATE_OWN_VEHICLE,
+    minimum_hours=MINIMUM_HOURS,
+)
 
 
 def q(value: Decimal) -> Decimal:
@@ -127,7 +165,9 @@ def _resolve_worker_identity(timesheet: Timesheet, worker: "Worker | None") -> t
     return (worker.name, worker.hourly_rate, worker.charges_hst)
 
 
-def _calculate_travel(timesheet: Timesheet, job: Job | None) -> tuple[Decimal, Decimal, Decimal]:
+def _calculate_travel(
+    timesheet: Timesheet, job: Job | None, km_rate_own_vehicle: Decimal
+) -> tuple[Decimal, Decimal, Decimal]:
     """
     Travel distance, rate and cost for one timesheet entry.
 
@@ -143,7 +183,7 @@ def _calculate_travel(timesheet: Timesheet, job: Job | None) -> tuple[Decimal, D
     km_distance = (job.calculated_distance_km or Decimal("0")) if job else Decimal("0")
     if timesheet.used_company_truck:
         return (km_distance, Decimal("0"), Decimal("0"))
-    return (km_distance, KM_RATE_OWN_VEHICLE, q(km_distance * KM_RATE_OWN_VEHICLE))
+    return (km_distance, km_rate_own_vehicle, q(km_distance * km_rate_own_vehicle))
 
 
 def compute_timesheet_cost(
@@ -151,6 +191,7 @@ def compute_timesheet_cost(
     *,
     worker: "Worker | None" = None,
     job: Job | None = None,
+    company_rates: CompanyRates = DEFAULT_RATES,
 ) -> TimesheetCost:
     """
     Cost of a single timesheet entry to the company, excluding HST.
@@ -168,12 +209,12 @@ def compute_timesheet_cost(
     effective_minimum = (
         timesheet.minimum_hours_override
         if timesheet.minimum_hours_override is not None
-        else MINIMUM_HOURS
+        else company_rates.minimum_hours
     )
     billable_hours = _round_hours(timesheet.hours_worked, timesheet.break_duration, effective_minimum)
     labour_cost = q(billable_hours * hourly_rate)
 
-    km_distance, km_rate, km_cost = _calculate_travel(timesheet, job)
+    km_distance, km_rate, km_cost = _calculate_travel(timesheet, job, company_rates.km_rate_own_vehicle)
 
     subtotal_cost = q(
         labour_cost + km_cost + timesheet.personal_materials + timesheet.company_materials
@@ -223,6 +264,7 @@ def compute_worker_payout(
     total_km_cost: Decimal,
     total_personal_materials: Decimal,
     charges_hst: bool,
+    company_rates: CompanyRates = DEFAULT_RATES,
 ) -> WorkerPayout:
     """
     The only definition of what a worker is paid.
@@ -236,7 +278,7 @@ def compute_worker_payout(
     two. A per-entry payout is exact for the entry it quotes.
     """
     labour_hst, km_hst, materials_hst = compute_worker_hst(
-        total_labour, total_km_cost, total_personal_materials, charges_hst
+        total_labour, total_km_cost, total_personal_materials, charges_hst, company_rates
     )
     return WorkerPayout(
         total_labour=total_labour,
@@ -253,10 +295,10 @@ def compute_worker_payout(
     )
 
 
-def compute_entry_payout(cost: TimesheetCost) -> WorkerPayout:
+def compute_entry_payout(cost: TimesheetCost, company_rates: CompanyRates = DEFAULT_RATES) -> WorkerPayout:
     """What a single timesheet entry pays, standalone - what the preview quotes."""
     return compute_worker_payout(
-        cost.labour_cost, cost.km_cost, cost.personal_materials, cost.charges_hst
+        cost.labour_cost, cost.km_cost, cost.personal_materials, cost.charges_hst, company_rates
     )
 
 
@@ -265,6 +307,7 @@ def compute_worker_hst(
     total_km_cost: Decimal,
     total_personal_materials: Decimal,
     charges_hst: bool,
+    company_rates: CompanyRates = DEFAULT_RATES,
 ) -> tuple[Decimal, Decimal, Decimal]:
     """
     Subcontractor HST on a worker's summed totals.
@@ -279,9 +322,9 @@ def compute_worker_hst(
         return (Decimal("0"), Decimal("0"), Decimal("0"))
 
     return (
-        q(total_labour * HST_RATE),
-        q(total_km_cost * HST_RATE),
-        q(total_personal_materials * HST_RATE),
+        q(total_labour * company_rates.hst_rate),
+        q(total_km_cost * company_rates.hst_rate),
+        q(total_personal_materials * company_rates.hst_rate),
     )
 
 
@@ -309,11 +352,11 @@ class BillingRates:
     source: str = "default"
 
     @classmethod
-    def defaults(cls) -> "BillingRates":
+    def defaults(cls, company_rates: CompanyRates = DEFAULT_RATES) -> "BillingRates":
         return cls(
-            labour_rate=LABOUR_RATE,
-            redseal_rate=REDSEAL_RATE,
-            km_rate=BILLABLE_KM_RATE,
+            labour_rate=company_rates.labour_rate,
+            redseal_rate=company_rates.redseal_rate,
+            km_rate=company_rates.billable_km_rate,
             source="default",
         )
 
@@ -329,15 +372,15 @@ class BillingRates:
         return self.redseal_rate if timesheet.is_redseal else self.labour_rate
 
 
-def resolve_billing_rates(job: Job) -> BillingRates:
+def resolve_billing_rates(job: Job, company_rates: CompanyRates = DEFAULT_RATES) -> BillingRates:
     """
     The rates the next invoice on this job prices at, and the rates the Job Financials
     billable column is measured in.
 
     Each rate resolves independently - job override, then the estimate where it carries
-    that rate, then the global constant - so a job can override kilometres while still
+    that rate, then the company's rate - so a job can override kilometres while still
     taking its Red Seal rate from the estimate. Estimate has no labour rate column, so
-    labour falls straight through to LABOUR_RATE.
+    labour falls straight through to the company's labour rate.
 
     Issued invoices are deliberately absent from this chain. They record what was
     billed, not what to bill next, and a job with several progress invoices has no
@@ -347,9 +390,9 @@ def resolve_billing_rates(job: Job) -> BillingRates:
     """
     estimate = getattr(job, "estimate", None)
 
-    labour_rate = LABOUR_RATE
-    redseal_rate = REDSEAL_RATE
-    km_rate = BILLABLE_KM_RATE
+    labour_rate = company_rates.labour_rate
+    redseal_rate = company_rates.redseal_rate
+    km_rate = company_rates.billable_km_rate
     source = "default"
 
     if estimate is not None:
@@ -476,7 +519,8 @@ def compute_job_billing(
     dump_fee: Decimal = Decimal("0"),
     admin_fee: Decimal = Decimal("0"),
     include_hst: bool = True,
-    minimum_hours: Decimal = MINIMUM_HOURS,
+    minimum_hours: Decimal | None = None,
+    company_rates: CompanyRates = DEFAULT_RATES,
 ) -> JobBilling:
     """
     Price a job's timesheets at the billed-out rates.
@@ -484,7 +528,8 @@ def compute_job_billing(
     Timesheets supply only hours, materials, and which worker was on site on which day.
     Every rate comes from `rates`; worker.hourly_rate is never consulted.
     """
-    rates = rates or BillingRates.defaults()
+    rates = rates or BillingRates.defaults(company_rates)
+    minimum_hours = minimum_hours if minimum_hours is not None else company_rates.minimum_hours
     timesheets = list(timesheets)
 
     per_tech_km = job.calculated_distance_km or Decimal("0")
@@ -571,7 +616,7 @@ def compute_job_billing(
     ]
 
     subtotal = labour_amount + travel_amount + materials_amount + inventory_materials + dump_fee + admin_fee
-    hst_amount = q(subtotal * HST_RATE) if include_hst else Decimal("0")
+    hst_amount = q(subtotal * company_rates.hst_rate) if include_hst else Decimal("0")
 
     return JobBilling(
         lines=lines,

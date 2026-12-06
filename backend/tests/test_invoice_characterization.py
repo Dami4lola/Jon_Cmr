@@ -33,6 +33,7 @@ from app.api.invoices import (
 from app.models import Invoice
 
 from .test_payroll_characterization import StubSession, make_job, make_timesheet, make_worker
+from tests.helpers import JUST_JON_RATES  # noqa: E402
 
 
 # Re-baselined 2026-09-17, deliberately: progress billing froze labour_rate and
@@ -58,7 +59,7 @@ INVOICE_AMOUNT_KEYS = {
 
 
 def amounts_for(timesheets, job, data=None):
-    return _calculate_invoice_amounts(StubSession(timesheets), job, data)
+    return _calculate_invoice_amounts(StubSession(timesheets), job, data, company_rates=JUST_JON_RATES)
 
 
 class TestRateConstants:

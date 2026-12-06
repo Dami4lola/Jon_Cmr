@@ -16,7 +16,7 @@ from .rate_limit import limiter
 logger = logging.getLogger(__name__)
 
 # Import routers
-from .api import auth, jobs, timesheets, invoices, purchases, inspections, workers, clients, users, payroll, settings as settings_api, sms, time_off, estimates, financials
+from .api import auth, company, jobs, timesheets, invoices, purchases, inspections, workers, clients, users, payroll, settings as settings_api, sms, time_off, estimates, financials
 
 
 @asynccontextmanager
@@ -71,6 +71,7 @@ app.add_middleware(
 
 # Include routers
 app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
+app.include_router(company.router, prefix="/api/company", tags=["Company"])
 app.include_router(workers.router, prefix="/api/workers", tags=["Workers"])
 app.include_router(clients.router, prefix="/api/clients", tags=["Clients"])
 app.include_router(jobs.router, prefix="/api/jobs", tags=["Jobs"])

@@ -25,6 +25,7 @@ from app.models import Estimate, Invoice
 from app.schemas.financials import JobFinancialsSummary
 
 from .test_payroll_characterization import make_job, make_timesheet, make_worker
+from tests.helpers import JUST_JON_RATES  # noqa: E402
 
 
 def attach_invoice(
@@ -175,7 +176,7 @@ class TestPortfolioTotals:
         job = make_job(job_id=job_id)
         job.timesheets = []
         attach_budget(job)
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, JUST_JON_RATES)
         return JobFinancialsSummary(**fields)
 
     def test_quoted_total_with_hst_sums_only_budgeted_jobs(self):
@@ -197,7 +198,7 @@ class TestJobRollup:
         job = make_job()
         job.timesheets = []
 
-        fields, workers = _build_job_financials(job)
+        fields, workers = _build_job_financials(job, JUST_JON_RATES)
 
         assert workers == []
         assert fields["total_cost"] == Decimal("0.00")
@@ -213,7 +214,7 @@ class TestJobRollup:
             make_timesheet(worker_two, job, hours_worked="8.00", personal_materials="50.00", timesheet_id=2),
         ]
 
-        fields, workers = _build_job_financials(job)
+        fields, workers = _build_job_financials(job, JUST_JON_RATES)
 
         assert len(workers) == 2
         assert fields["worker_count"] == 2
@@ -235,7 +236,7 @@ class TestJobRollup:
             timesheet.worker_name_snapshot = name
             job.timesheets.append(timesheet)
 
-        _, workers = _build_job_financials(job)
+        _, workers = _build_job_financials(job, JUST_JON_RATES)
 
         assert len(workers) == 2
         assert {w.worker_name for w in workers} == {"Departed One", "Departed Two"}
@@ -248,7 +249,7 @@ class TestJobRollup:
         unpaid = make_timesheet(worker, job, hours_worked="8.00", timesheet_id=2)
         job.timesheets = [paid, unpaid]
 
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, JUST_JON_RATES)
 
         assert fields["subtotal_cost"] == Decimal("800.00")
         assert fields["unpaid_cost"] == Decimal("400.00")
@@ -258,7 +259,7 @@ class TestJobRollup:
         worker = make_worker(hourly_rate="50.00", charges_hst=True)
         job.timesheets = [make_timesheet(worker, job, hours_worked="8.00")]
 
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, JUST_JON_RATES)
 
         assert fields["subtotal_cost"] == Decimal("400.00")
         assert fields["hst_cost"] == Decimal("52.00")
@@ -270,7 +271,7 @@ class TestJobRollup:
         worker = make_worker(hourly_rate="50.00", charges_hst=True)
         job.timesheets = [make_timesheet(worker, job, hours_worked="8.00")]
 
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, JUST_JON_RATES)
 
         assert fields["margin_amount"] == Decimal("600.00")
         assert fields["is_over_budget"] is False
@@ -395,7 +396,7 @@ class TestBillableAlongsideCost:
         worker = make_worker(hourly_rate="50.00")
         job.timesheets = [make_timesheet(worker, job, hours_worked="8.00")]
 
-        fields, workers = _build_job_financials(job)
+        fields, workers = _build_job_financials(job, JUST_JON_RATES)
 
         # Cost side, byte-identical to what it was before billing was added
         assert fields["labour_cost"] == Decimal("400.00")
@@ -415,7 +416,7 @@ class TestBillableAlongsideCost:
         estimate.km_rate = Decimal("2.00")
         job.timesheets = [make_timesheet(make_worker(), job, hours_worked="8.00")]
 
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, JUST_JON_RATES)
 
         assert fields["travel_billable"] == Decimal("200.00")
         assert fields["rate_source"] == "estimate"
@@ -425,7 +426,7 @@ class TestBillableAlongsideCost:
         job = make_job(distance_km="100.00")
         job.timesheets = [make_timesheet(make_worker(), job, worked_at_hq=True)]
 
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, JUST_JON_RATES)
 
         assert fields["travel_cost"] == Decimal("0.00")
         assert fields["travel_billable"] == Decimal("0.00")
@@ -444,7 +445,7 @@ class TestBillableAlongsideCost:
             orphan,
         ]
 
-        fields, workers = _build_job_financials(job)
+        fields, workers = _build_job_financials(job, JUST_JON_RATES)
 
         assert sum(w.total_travel_billable for w in workers) == fields["travel_billable"]
         assert sum(w.billable_trip_count for w in workers) == fields["billable_trip_count"]
@@ -453,7 +454,7 @@ class TestBillableAlongsideCost:
         job = make_job()
         job.timesheets = []
 
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, JUST_JON_RATES)
 
         assert fields["subtotal_cost"] == Decimal("0.00")
         assert fields["subtotal_billable"] == Decimal("0.00")
@@ -477,7 +478,7 @@ class TestRedSealFollowsTheTimesheet:
             )
             for i, f in enumerate(flags)
         ]
-        return _build_job_financials(job)
+        return _build_job_financials(job, JUST_JON_RATES)
 
     def _rates(self, workers):
         return {e.timesheet_id: (e.is_redseal, e.labour_billable_rate)
@@ -600,7 +601,7 @@ class TestMultipleInvoices:
     def test_uninvoiced_work_is_reported(self):
         job = self._part_billed_job()
 
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, JUST_JON_RATES)
 
         assert fields["uninvoiced_timesheet_count"] == 1
         assert fields["invoice_count"] == 1
@@ -613,13 +614,13 @@ class TestMultipleInvoices:
         invoice having billed less than its own period is now worth.
         """
         job = self._part_billed_job()
-        before = _build_job_financials(job)[0]
+        before = _build_job_financials(job, JUST_JON_RATES)[0]
 
         late = make_timesheet(make_worker(worker_id=2), job, timesheet_id=3)
         late.date = dt.date(2026, 1, 15)
         job.timesheets.append(late)
 
-        after = _build_job_financials(job)[0]
+        after = _build_job_financials(job, JUST_JON_RATES)[0]
 
         assert after["uninvoiced_timesheet_count"] == before["uninvoiced_timesheet_count"]
         assert after["subtotal_billable"] > before["subtotal_billable"]
@@ -628,7 +629,7 @@ class TestMultipleInvoices:
         """Financial tracking never disappears because a job is mid-billing."""
         job = self._part_billed_job()
 
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, JUST_JON_RATES)
 
         assert fields["subtotal_cost"] > Decimal("0")
         assert fields["total_cost"] > Decimal("0")

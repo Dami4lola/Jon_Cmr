@@ -31,6 +31,7 @@ from ..services.document_numbers import next_document_number
 from ..services.invoice_pdf import generate_invoice_pdf
 from ..services.job_cost import (  # noqa: F401
     BillingRates,
+    CompanyRates,
     compute_job_billing,
     date_in_period,
     invoice_amounts,
@@ -41,6 +42,7 @@ from ..services.job_cost import (  # noqa: F401
 )
 from ..services.job_cost import BILLABLE_KM_RATE as DEFAULT_KM_RATE  # noqa: F401
 from ..services.app_settings import get_setting_value
+from ..services.companies import rates_for_session
 from .deps import DBSession, ManagerUser, AdminUser
 
 router = APIRouter()
@@ -83,9 +85,9 @@ def _timesheets_in_period(
     return session.exec(statement.options(*loads).order_by(Timesheet.date)).all()
 
 
-def _resolve_invoice_rates(job: Job, data: InvoiceCreate | None) -> BillingRates:
+def _resolve_invoice_rates(job: Job, data: InvoiceCreate | None, company_rates: CompanyRates) -> BillingRates:
     """The job's billable rates, with any per-invoice override laid over the top."""
-    rates = resolve_billing_rates(job)
+    rates = resolve_billing_rates(job, company_rates)
     if data is None:
         return rates
 
@@ -102,6 +104,7 @@ def _calculate_invoice_amounts(
     job: Job,
     data: InvoiceCreate | None,
     *,
+    company_rates: CompanyRates,
     period_start: date | None = None,
     period_end: date | None = None,
 ):
@@ -123,13 +126,11 @@ def _calculate_invoice_amounts(
     billing = compute_job_billing(
         job,
         timesheets,
-        rates=_resolve_invoice_rates(job, data),
+        rates=_resolve_invoice_rates(job, data, company_rates),
         dump_fee=data.dump_fee if data else Decimal("0"),
         admin_fee=data.admin_fee if data else Decimal("0"),
         include_hst=data.include_hst if data else True,
-        # Passed explicitly: invoices' Decimal("4.0") and job_cost's Decimal("4") are
-        # equal but serialize differently, and this value reaches the public quote page.
-        minimum_hours=MINIMUM_HOURS,
+        company_rates=company_rates,
     )
     return invoice_amounts(billing)
 
@@ -315,8 +316,9 @@ def create_invoice(
     if not (data and data.allow_overlap):
         _reject_double_billing(session, job, period_start, period_end)
 
+    company_rates = rates_for_session(session)
     amounts = _calculate_invoice_amounts(
-        session, job, data, period_start=period_start, period_end=period_end
+        session, job, data, company_rates=company_rates, period_start=period_start, period_end=period_end
     )
 
     # Apply manager overrides if provided
@@ -344,7 +346,7 @@ def create_invoice(
             + amounts["admin_fee"]
         )
         if data.include_hst:
-            amounts["hst_amount"] = (amounts["subtotal"] * HST_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            amounts["hst_amount"] = (amounts["subtotal"] * company_rates.hst_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         else:
             amounts["hst_amount"] = Decimal("0")
         amounts["total"] = amounts["subtotal"] + amounts["hst_amount"]
@@ -437,10 +439,11 @@ def preview_invoice(
             detail="Job not found",
         )
 
+    company_rates = rates_for_session(session)
     amounts = _calculate_invoice_amounts(
-        session, job, None, period_start=period_start, period_end=period_end
+        session, job, None, company_rates=company_rates, period_start=period_start, period_end=period_end
     )
-    rates = resolve_billing_rates(job)
+    rates = resolve_billing_rates(job, company_rates)
     timesheets = _timesheets_in_period(session, job.id, period_start, period_end)
 
     return InvoicePreview(
@@ -599,7 +602,7 @@ def update_invoice(
 
     apply_hst = data.include_hst if data.include_hst is not None else (invoice.hst_amount > 0)
     invoice.hst_amount = (
-        (invoice.subtotal * HST_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        (invoice.subtotal * rates_for_session(session).hst_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         if apply_hst else Decimal("0")
     )
     invoice.total = invoice.subtotal + invoice.hst_amount

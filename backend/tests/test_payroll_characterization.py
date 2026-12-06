@@ -22,6 +22,7 @@ from app.api.payroll import (
     MINIMUM_HOURS,
 )
 from app.models import Client, Job, Timesheet, Worker
+from tests.helpers import JUST_JON_RATES  # noqa: E402
 
 
 def make_worker(hourly_rate="50.00", charges_hst=False, worker_id=1, name="Test Worker"):
@@ -100,6 +101,7 @@ def build_summary(timesheets):
         StubSession(timesheets),
         dt.date(2026, 1, 1),
         dt.date(2026, 1, 31),
+        company_rates=JUST_JON_RATES,
     )
     return summaries[0]
 
@@ -276,6 +278,6 @@ class TestEmptyRange:
         from fastapi import HTTPException
 
         with pytest.raises(HTTPException) as exc_info:
-            _build_payroll_summaries(StubSession([]), dt.date(2026, 1, 1), dt.date(2026, 1, 31))
+            _build_payroll_summaries(StubSession([]), dt.date(2026, 1, 1), dt.date(2026, 1, 31), company_rates=JUST_JON_RATES)
 
         assert exc_info.value.status_code == 404

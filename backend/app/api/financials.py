@@ -30,7 +30,9 @@ from ..services.job_cost import (
     date_in_period,
     q,
     resolve_billing_rates,
+    CompanyRates,
 )
+from ..services.companies import rates_for_session
 from .deps import DBSession, ManagerUser
 
 router = APIRouter()
@@ -225,7 +227,7 @@ def _calculate_margin(budget_amount: Decimal | None, subtotal_cost: Decimal) -> 
     }
 
 
-def _build_worker_summaries(job: Job, billing) -> list[JobWorkerCostSummary]:
+def _build_worker_summaries(job: Job, billing, company_rates: CompanyRates) -> list[JobWorkerCostSummary]:
     """
     Per-worker cost and billable breakdown for a job.
 
@@ -238,7 +240,7 @@ def _build_worker_summaries(job: Job, billing) -> list[JobWorkerCostSummary]:
 
     grouped: dict[tuple[int | None, str], list] = defaultdict(list)
     for timesheet in job.timesheets:
-        cost = compute_timesheet_cost(timesheet)
+        cost = compute_timesheet_cost(timesheet, company_rates=company_rates)
         grouped[(cost.worker_id, cost.worker_name)].append(cost)
 
     summaries: list[JobWorkerCostSummary] = []
@@ -287,7 +289,7 @@ def _build_worker_summaries(job: Job, billing) -> list[JobWorkerCostSummary]:
 
         charges_hst = costs[0].charges_hst
         labour_hst, km_hst, materials_hst = compute_worker_hst(
-            total_labour, total_km_cost, total_personal_materials, charges_hst
+            total_labour, total_km_cost, total_personal_materials, charges_hst, company_rates
         )
         total_hst = q(labour_hst + km_hst + materials_hst)
 
@@ -336,14 +338,14 @@ def _build_worker_summaries(job: Job, billing) -> list[JobWorkerCostSummary]:
     return sorted(summaries, key=lambda s: s.subtotal_billable, reverse=True)
 
 
-def _build_job_financials(job: Job) -> tuple[dict, list[JobWorkerCostSummary]]:
+def _build_job_financials(job: Job, company_rates: CompanyRates) -> tuple[dict, list[JobWorkerCostSummary]]:
     """
     Roll a job's timesheets up into the fields shared by the list row and the detail
     view, so the two can never disagree. A job with no timesheets is a valid zero.
     """
-    rates = resolve_billing_rates(job)
-    billing = compute_job_billing(job, job.timesheets, rates=rates)
-    workers = _build_worker_summaries(job, billing)
+    rates = resolve_billing_rates(job, company_rates)
+    billing = compute_job_billing(job, job.timesheets, rates=rates, company_rates=company_rates)
+    workers = _build_worker_summaries(job, billing, company_rates)
 
     labour_cost = q(sum((w.total_labour for w in workers), Decimal("0")))
     travel_cost = q(sum((w.total_km_cost for w in workers), Decimal("0")))
@@ -407,7 +409,7 @@ def _build_job_financials(job: Job) -> tuple[dict, list[JobWorkerCostSummary]]:
         # what was invoiced, so a dump fee or a manual override on one invoice cannot
         # disguise work that has not been billed.
         "uninvoiced_billable": (
-            compute_job_billing(job, uninvoiced, rates=rates).subtotal
+            compute_job_billing(job, uninvoiced, rates=rates, company_rates=company_rates).subtotal
             if uninvoiced else Decimal("0")
         ),
         "uninvoiced_timesheet_count": len(uninvoiced),
@@ -523,12 +525,13 @@ def list_job_financials(
         statement = statement.where(Job.start_date <= end_date)
 
     jobs = session.exec(statement).all()
+    company_rates = rates_for_session(session)
 
     summaries: list[JobFinancialsSummary] = []
     for job in jobs:
         if has_timesheets_only and not job.timesheets:
             continue
-        fields, _ = _build_job_financials(job)
+        fields, _ = _build_job_financials(job, company_rates)
         summaries.append(JobFinancialsSummary(**fields))
 
     return JobFinancialsListResponse(
@@ -551,7 +554,7 @@ def get_job_financials(
             detail="Job not found",
         )
 
-    fields, workers = _build_job_financials(job)
+    fields, workers = _build_job_financials(job, rates_for_session(session))
     estimate = job.estimate
     invoices = job.invoices
     # The most recent invoice, so the single-invoice affordances on the page keep

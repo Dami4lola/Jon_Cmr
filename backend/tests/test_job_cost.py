@@ -23,6 +23,7 @@ from app.services.job_cost import (
 )
 
 from .test_payroll_characterization import make_job, make_timesheet, make_worker
+from tests.helpers import JUST_JON_RATES  # noqa: E402
 
 
 class TestRateConstants:
@@ -407,7 +408,7 @@ class TestBillingMatchesTheInvoice:
         from_billing = invoice_amounts(
             compute_job_billing(job, timesheets, rates=resolve_billing_rates(job))
         )
-        from_invoice = _calculate_invoice_amounts(StubSession(timesheets), job, None)
+        from_invoice = _calculate_invoice_amounts(StubSession(timesheets), job, None, company_rates=JUST_JON_RATES)
 
         assert from_billing == from_invoice
 

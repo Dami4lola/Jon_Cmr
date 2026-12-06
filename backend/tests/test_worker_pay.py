@@ -17,10 +17,11 @@ from app.api.timesheets import _build_payout_preview, timesheet_to_response
 from app.services.job_cost import compute_entry_payout, compute_timesheet_cost
 
 from .test_payroll_characterization import build_summary, make_job, make_timesheet, make_worker
+from tests.helpers import JUST_JON_RATES  # noqa: E402
 
 
 def preview_for(timesheet):
-    return _build_payout_preview(timesheet, timesheet.worker, timesheet.job)
+    return _build_payout_preview(timesheet, timesheet.worker, timesheet.job, JUST_JON_RATES)
 
 
 class TestShownPayEqualsPaidPay:
@@ -52,7 +53,7 @@ class TestShownPayEqualsPaidPay:
         job = make_job(distance_km="100.00")
         timesheet = make_timesheet(worker, job, personal_materials="20.00")
 
-        response = timesheet_to_response(timesheet)
+        response = timesheet_to_response(timesheet, JUST_JON_RATES)
 
         assert response.calculated_pay == build_summary([timesheet]).grand_total
 

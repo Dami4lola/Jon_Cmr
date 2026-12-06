@@ -12,6 +12,7 @@ import { EstimateCalculator } from '../components/EstimateCalculator';
 import { WorkerScheduleGrid } from '../components/WorkerScheduleGrid';
 import { estimatesApi, estimateToPayload } from '../api/estimates';
 import type { Timesheet, Job, Client, Worker, JobCreate, PayrollWorkerSummary, TimeOffRequest, Estimate } from '../types';
+import { useCompanyRates } from '../api/company';
 
 // An empty field means inherit, so it maps to null rather than 0 - a zero rate would
 // bill the client nothing and read as a deliberate choice.
@@ -43,6 +44,7 @@ function BillableRateInput({
 }
 
 export function ManagerDashboard() {
+  const companyRates = useCompanyRates();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showCreateJob, setShowCreateJob] = useState(false);
@@ -1045,7 +1047,7 @@ export function ManagerDashboard() {
                 <div className="grid grid-cols-3 gap-3">
                   <BillableRateInput
                     label="Labour $/hr"
-                    placeholder="80.00"
+                    placeholder={companyRates.labourRate.toFixed(2)}
                     value={editFormData.billable_labour_rate}
                     onChange={(value) =>
                       setEditFormData({ ...editFormData, billable_labour_rate: value })
@@ -1053,7 +1055,7 @@ export function ManagerDashboard() {
                   />
                   <BillableRateInput
                     label="Red Seal $/hr"
-                    placeholder="100.00"
+                    placeholder={companyRates.redsealRate.toFixed(2)}
                     value={editFormData.billable_redseal_rate}
                     onChange={(value) =>
                       setEditFormData({ ...editFormData, billable_redseal_rate: value })
@@ -1061,7 +1063,7 @@ export function ManagerDashboard() {
                   />
                   <BillableRateInput
                     label="Travel $/km"
-                    placeholder="1.50"
+                    placeholder={companyRates.billableKmRate.toFixed(2)}
                     value={editFormData.billable_km_rate}
                     onChange={(value) =>
                       setEditFormData({ ...editFormData, billable_km_rate: value })

@@ -24,7 +24,9 @@ from ..schemas.timesheet import (
 )
 from ..schemas.worker import WorkerBrief
 from ..schemas.job import JobBrief
+from ..services.companies import rates_for_session
 from ..services.job_cost import (
+    CompanyRates,
     compute_entry_payout,
     compute_timesheet_cost,
     rounded_hours_before_minimum,
@@ -35,7 +37,7 @@ from .deps import DBSession, CurrentUser, CurrentWorker, ManagerUser
 router = APIRouter()
 
 
-def timesheet_to_response(timesheet: Timesheet) -> TimesheetResponse:
+def timesheet_to_response(timesheet: Timesheet, company_rates: CompanyRates) -> TimesheetResponse:
     """Convert Timesheet model to response schema"""
     return TimesheetResponse(
         id=timesheet.id,
@@ -47,7 +49,9 @@ def timesheet_to_response(timesheet: Timesheet) -> TimesheetResponse:
         is_redseal=timesheet.is_redseal,
         company_materials=timesheet.company_materials,
         personal_materials=timesheet.personal_materials,
-        calculated_pay=compute_entry_payout(compute_timesheet_cost(timesheet)).grand_total,
+        calculated_pay=compute_entry_payout(
+            compute_timesheet_cost(timesheet, company_rates=company_rates), company_rates
+        ).grand_total,
         minimum_hours_override=timesheet.minimum_hours_override,
         notes=timesheet.notes,
         is_paid=timesheet.is_paid,
@@ -103,7 +107,8 @@ def list_timesheets(
     statement = statement.order_by(Timesheet.date.desc())
     timesheets = session.exec(statement).all()
 
-    return [timesheet_to_response(ts) for ts in timesheets]
+    company_rates = rates_for_session(session)
+    return [timesheet_to_response(ts, company_rates) for ts in timesheets]
 
 
 @router.get("/paid", response_model=list[TimesheetResponse])
@@ -126,7 +131,8 @@ def list_paid_timesheets(
         .order_by(Timesheet.date.desc())
     )
     timesheets = session.exec(statement).all()
-    return [timesheet_to_response(ts) for ts in timesheets]
+    company_rates = rates_for_session(session)
+    return [timesheet_to_response(ts, company_rates) for ts in timesheets]
 
 
 @router.get("/by-job/{job_id}", response_model=list[TimesheetResponse])
@@ -150,7 +156,8 @@ def list_timesheets_by_job(
         .order_by(Timesheet.date.desc())
     )
     timesheets = session.exec(statement).all()
-    return [timesheet_to_response(ts) for ts in timesheets]
+    company_rates = rates_for_session(session)
+    return [timesheet_to_response(ts, company_rates) for ts in timesheets]
 
 
 @router.post("/{timesheet_id}/mark-unpaid", response_model=TimesheetResponse)
@@ -188,7 +195,7 @@ def mark_timesheet_unpaid(
     session.commit()
     session.refresh(timesheet)
 
-    return timesheet_to_response(timesheet)
+    return timesheet_to_response(timesheet, rates_for_session(session))
 
 
 def _require_worker_assigned(job: Job, worker: Worker) -> None:
@@ -268,7 +275,7 @@ def create_timesheet(
     )
     timesheet = session.exec(statement).first()
 
-    return timesheet_to_response(timesheet)
+    return timesheet_to_response(timesheet, rates_for_session(session))
 
 
 @router.get("/{timesheet_id}", response_model=TimesheetResponse)
@@ -306,7 +313,7 @@ def get_timesheet(
                 detail="Access denied",
             )
 
-    return timesheet_to_response(timesheet)
+    return timesheet_to_response(timesheet, rates_for_session(session))
 
 
 @router.put("/{timesheet_id}", response_model=TimesheetResponse)
@@ -385,7 +392,7 @@ def update_timesheet(
     )
     timesheet = session.exec(statement).first()
 
-    return timesheet_to_response(timesheet)
+    return timesheet_to_response(timesheet, rates_for_session(session))
 
 
 @router.delete("/{timesheet_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -662,7 +669,9 @@ def delete_inventory_item(
     session.commit()
 
 
-def _build_payout_preview(timesheet: Timesheet, worker: Worker, job: Job | None) -> PayoutPreview:
+def _build_payout_preview(
+    timesheet: Timesheet, worker: Worker, job: Job | None, company_rates: CompanyRates
+) -> PayoutPreview:
     """
     What this entry will pay, from the same engine the payroll run uses.
 
@@ -671,8 +680,8 @@ def _build_payout_preview(timesheet: Timesheet, worker: Worker, job: Job | None)
     transient row would push it into that collection and a later flush would insert a
     timesheet nobody submitted.
     """
-    cost = compute_timesheet_cost(timesheet, worker=worker, job=job)
-    payout = compute_entry_payout(cost)
+    cost = compute_timesheet_cost(timesheet, worker=worker, job=job, company_rates=company_rates)
+    payout = compute_entry_payout(cost, company_rates)
     rounded = rounded_hours_before_minimum(cost.hours_worked, cost.break_duration)
 
     return PayoutPreview(
@@ -737,4 +746,4 @@ def calculate_payout_preview(
         personal_materials=data.personal_materials,
     )
 
-    return _build_payout_preview(temp_timesheet, worker, job)
+    return _build_payout_preview(temp_timesheet, worker, job, rates_for_session(session))

@@ -30,7 +30,9 @@ from ..services.job_cost import (  # noqa: F401
     compute_timesheet_cost,
     compute_worker_hst,
     compute_worker_payout,
+    CompanyRates,
 )
+from ..services.companies import rates_for_session
 from .deps import DBSession, ManagerUser
 
 logger = logging.getLogger(__name__)
@@ -43,6 +45,8 @@ def _build_payroll_summaries(
     start_date: date,
     end_date: date,
     worker_ids: list[int] | None = None,
+    *,
+    company_rates: CompanyRates,
 ) -> tuple[list[PayrollWorkerSummary], list[Timesheet]]:
     """
     Build payroll summaries for workers with unpaid timesheets in date range.
@@ -94,7 +98,7 @@ def _build_payroll_summaries(
         total_personal_materials = Decimal("0")
 
         for ts in worker_timesheets:
-            cost = compute_timesheet_cost(ts)
+            cost = compute_timesheet_cost(ts, company_rates=company_rates)
             worker_name = cost.worker_name
             charges_hst = cost.charges_hst
             client_name = ts.job.client.name if ts.job and ts.job.client else "Unknown"
@@ -126,7 +130,7 @@ def _build_payroll_summaries(
         # Shared with the worker-facing preview so shown pay equals paid pay by
         # construction. company_materials is excluded: the company already paid for it.
         payout = compute_worker_payout(
-            total_labour, total_km_cost, total_personal_materials, charges_hst
+            total_labour, total_km_cost, total_personal_materials, charges_hst, company_rates
         )
 
         summary = PayrollWorkerSummary(
@@ -165,7 +169,9 @@ def preview_payroll_period(
             detail="End date must be after start date",
         )
 
-    summaries, _ = _build_payroll_summaries(session, data.start_date, data.end_date, data.worker_ids)
+    summaries, _ = _build_payroll_summaries(
+        session, data.start_date, data.end_date, data.worker_ids, company_rates=rates_for_session(session)
+    )
     return summaries
 
 
@@ -185,7 +191,9 @@ def process_payroll_period(
             detail="End date must be after start date",
         )
 
-    summaries, timesheets = _build_payroll_summaries(session, data.start_date, data.end_date, data.worker_ids)
+    summaries, timesheets = _build_payroll_summaries(
+        session, data.start_date, data.end_date, data.worker_ids, company_rates=rates_for_session(session)
+    )
 
     # Generate PDFs
     worker_pdfs: list[tuple[str, bytes]] = []

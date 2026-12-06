@@ -18,7 +18,7 @@ Decided:
 |---|---|---|
 | 1 | Fix the review findings | Done: commit `37eb62d` on `tester`. No schema change, so it can deploy any time. |
 | 2 | Clean migration starting point for the new database | Done on the `multitenancy` branch. Never deploy that branch to the live Railway: its migration history doesn't include the live database's revision `0027`. The live app keeps shipping from `tester`. |
-| 3 | Multi-tenancy in the code | In progress on `multitenancy`. Done: data model and company separation (`0101_companies`, `app/tenancy.py`). Next: per-company rates in `job_cost.py`, then RLS, branding and S3, the estimator add-on, onboarding and subdomains. |
+| 3 | Multi-tenancy in the code | In progress on `multitenancy`. Done: data model and company separation (`0101_companies`, `app/tenancy.py`); per-company rates in `job_cost.py` and `GET /api/company`. Next: RLS, then branding, distance and S3, the estimator add-on, onboarding and subdomains. |
 | 4 | New Railway project and moving Just Jon in | Not started; the cutover is **[NIGHT]** |
 
 ---
@@ -68,7 +68,7 @@ The baseline matches the models, not necessarily the live database. On the live 
 ### Rates and branding per company
 - **`job_cost.py`:** a `CompanyRates` object built from the company replaces the module-level constants. The rate lookup is unchanged except its last step: job, then estimate, then company.
   - Acceptance test: the characterization tests give identical figures for a company seeded with today's values.
-- **Distance:** measured from `company.office_address`.
+- **Distance:** measured from `company.office_address`. Not done with the rates; it moves with the branding work, since it needs the address on every distance call.
 - **PDFs, email and SMS:** use the company's name, address, email, HST number and logo in place of the hard-coded Just Jon details.
 - **S3 keys:** start with `companies/{id}/`.
 

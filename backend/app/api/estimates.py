@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from ..services.app_settings import get_setting_value, set_setting_value
-from ..services.companies import only_active_company
+from ..services.companies import only_active_company, rates_for_session
 from ..tenancy import scope_to_company
 from ..models import (
     Estimate,
@@ -62,7 +62,7 @@ from ..schemas.estimate import (
     EstimateListItem,
     EstimateConvertRequest,
 )
-from .invoices import LABOUR_RATE, REDSEAL_RATE, MINIMUM_HOURS, DEFAULT_KM_RATE, HST_RATE
+from .invoices import LABOUR_RATE, MINIMUM_HOURS, DEFAULT_KM_RATE, HST_RATE
 from .jobs import JOB_RESPONSE_LOADS, job_to_response
 from ..rate_limit import limiter
 from .deps import DBSession, ManagerUser, EstimatorUser, UnscopedSession
@@ -186,6 +186,25 @@ def calculate_quick_estimate(
     }
 
 
+def _one_decimal_place(hours: Decimal) -> Decimal:
+    """4.00 from the database shows as 4.0, the way the public quote page has always shown it."""
+    one_place = hours.quantize(Decimal("0.1"))
+    return one_place if one_place == hours else hours
+
+
+def _quick_quote_rates(session, admin_fee: Decimal) -> QuickQuoteRatesResponse:
+    company_rates = rates_for_session(session)
+    return QuickQuoteRatesResponse(
+        labour_rate=company_rates.labour_rate,
+        redseal_rate=company_rates.redseal_rate,
+        minimum_hours=_one_decimal_place(company_rates.minimum_hours),
+        km_rate=company_rates.billable_km_rate,
+        hst_rate=company_rates.hst_rate,
+        admin_fee=admin_fee,
+        job_types=[_get_job_type_rate(session, jt) for jt in JOB_TYPE_DEFAULTS],
+    )
+
+
 @router.get("/job-types", response_model=list[JobTypeOption])
 def list_job_types():
     """Public: job type choices for the quick quote form dropdown"""
@@ -212,12 +231,17 @@ def quick_quote(request: Request, data: QuickQuoteRequest, session: UnscopedSess
 
     distance_km = calculate_distance(data.address)
 
+    company_rates = rates_for_session(session)
     amounts = calculate_quick_estimate(
         area_sqft=data.area_sqft,
         distance_km=distance_km,
         hours_per_sqft=rate.hours_per_sqft,
         materials_per_sqft=rate.materials_per_sqft,
         admin_fee=admin_fee,
+        labour_rate=company_rates.labour_rate,
+        km_rate=company_rates.billable_km_rate,
+        hst_rate=company_rates.hst_rate,
+        minimum_hours=_one_decimal_place(company_rates.minimum_hours),
     )
 
     return QuickQuoteResponse(
@@ -234,15 +258,7 @@ def quick_quote(request: Request, data: QuickQuoteRequest, session: UnscopedSess
 @router.get("/quick-quote-rates", response_model=QuickQuoteRatesResponse)
 def get_quick_quote_rates(session: DBSession, current_user: EstimatorUser):
     """Manager-only: view the rates driving both invoices and the quick quote calculator"""
-    return QuickQuoteRatesResponse(
-        labour_rate=LABOUR_RATE,
-        redseal_rate=REDSEAL_RATE,
-        minimum_hours=MINIMUM_HOURS,
-        km_rate=DEFAULT_KM_RATE,
-        hst_rate=HST_RATE,
-        admin_fee=_get_setting(session, "quick_quote_admin_fee", DEFAULT_ADMIN_FEE),
-        job_types=[_get_job_type_rate(session, jt) for jt in JOB_TYPE_DEFAULTS],
-    )
+    return _quick_quote_rates(session, _get_setting(session, "quick_quote_admin_fee", DEFAULT_ADMIN_FEE))
 
 
 @router.put("/quick-quote-rates/{job_type}", response_model=JobTypeRate)
@@ -265,15 +281,7 @@ def update_admin_fee(data: AdminFeeUpdate, session: DBSession, current_user: Man
     _set_setting(session, "quick_quote_admin_fee", data.admin_fee)
     session.commit()
 
-    return QuickQuoteRatesResponse(
-        labour_rate=LABOUR_RATE,
-        redseal_rate=REDSEAL_RATE,
-        minimum_hours=MINIMUM_HOURS,
-        km_rate=DEFAULT_KM_RATE,
-        hst_rate=HST_RATE,
-        admin_fee=data.admin_fee,
-        job_types=[_get_job_type_rate(session, jt) for jt in JOB_TYPE_DEFAULTS],
-    )
+    return _quick_quote_rates(session, data.admin_fee)
 
 
 @router.post("/distance-preview", response_model=DistancePreviewResponse)
@@ -569,9 +577,12 @@ def _estimate_to_list_item(estimate: Estimate) -> EstimateListItem:
 
 
 @router.post("/preview", response_model=EstimateAmounts)
-def preview_estimate(data: EstimateCreate, current_user: EstimatorUser):
+def preview_estimate(data: EstimateCreate, session: DBSession, current_user: EstimatorUser):
     """Manager-only: compute totals without persisting, for live totals while editing"""
+    company_rates = rates_for_session(session)
     amounts = _calculate_estimate_amounts(
+        labour_rate=company_rates.labour_rate,
+        hst_rate=company_rates.hst_rate,
         tasks=data.tasks,
         equipment_rows=data.equipment_rows,
         material_rows=data.material_rows,
@@ -610,7 +621,10 @@ def create_estimate(data: EstimateCreate, session: DBSession, current_user: Esti
     if data.client_id is not None and not session.get(Client, data.client_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
 
+    company_rates = rates_for_session(session)
     amounts = _calculate_estimate_amounts(
+        labour_rate=company_rates.labour_rate,
+        hst_rate=company_rates.hst_rate,
         tasks=data.tasks,
         equipment_rows=data.equipment_rows,
         material_rows=data.material_rows,
@@ -726,7 +740,10 @@ def update_estimate(estimate_id: int, data: EstimateUpdate, session: DBSession, 
     if data.client_id is not None and not session.get(Client, data.client_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found")
 
+    company_rates = rates_for_session(session)
     amounts = _calculate_estimate_amounts(
+        labour_rate=company_rates.labour_rate,
+        hst_rate=company_rates.hst_rate,
         tasks=data.tasks,
         equipment_rows=data.equipment_rows,
         material_rows=data.material_rows,

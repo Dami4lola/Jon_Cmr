@@ -4,6 +4,7 @@ import { invoicesApi, settingsApi } from '../api/invoices';
 import { useAuthStore } from '../store/authStore';
 import { timesheetsApi } from '../api/timesheets';
 import { jobsApi } from '../api/jobs';
+import { useCompanyRates } from '../api/company';
 import { formatBillingPeriod, formatCurrency, formatDate } from '../lib/utils';
 import type {
   Invoice,
@@ -32,6 +33,7 @@ const RATE_SOURCE_LABELS: Record<RateSource, string> = {
 
 export function Invoices() {
   const queryClient = useQueryClient();
+  const companyRates = useCompanyRates();
   const { isAdmin } = useAuthStore();
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [step, setStep] = useState<'select' | 'details'>('select');
@@ -49,8 +51,8 @@ export function Invoices() {
   const [inventoryMaterials, setInventoryMaterials] = useState(0);
   const [dumpFee, setDumpFee] = useState(0);
   const [adminFee, setAdminFee] = useState(0);
-  const [kmRate, setKmRate] = useState('1.50');
-  const [rate, setRate] = useState(80);
+  const [kmRate, setKmRate] = useState('');
+  const [rate, setRate] = useState(0);
   const [includeHst, setIncludeHst] = useState(true);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [invoiceStartNumberInput, setInvoiceStartNumberInput] = useState('');
@@ -137,7 +139,7 @@ export function Invoices() {
 
   // Calculated totals
   const subtotal = labourAmount + travelAmount + materialsAmount + inventoryMaterials + dumpFee + adminFee;
-  const hstAmount = includeHst ? subtotal * 0.13 : 0;
+  const hstAmount = includeHst ? subtotal * companyRates.hstRate : 0;
   const total = subtotal + hstAmount;
 
   const createMutation = useMutation({
@@ -156,7 +158,7 @@ export function Invoices() {
         admin_fee: adminFee,
         total_labour_hours: labourHours,
         total_distance_km: travelKm,
-        km_rate: parseFloat(kmRate) || 1.50,
+        km_rate: parseFloat(kmRate) || companyRates.billableKmRate,
         include_hst: includeHst,
         notes: notes || undefined,
       }),
@@ -249,14 +251,14 @@ export function Invoices() {
     setAllowOverlap(false);
     setLabourAmount(0);
     setLabourHours(0);
-    setRate(80);
+    setRate(companyRates.labourRate);
     setTravelAmount(0);
     setTravelKm(0);
     setMaterialsAmount(0);
     setInventoryMaterials(0);
     setDumpFee(0);
     setAdminFee(0);
-    setKmRate('1.50');
+    setKmRate(companyRates.billableKmRate.toFixed(2));
     setIncludeHst(true);
     setScopeOfWork('');
     setNotes('');
@@ -271,7 +273,7 @@ export function Invoices() {
     const amount = parseFloat(invoice.labour_amount);
     setLabourHours(hours);
     setLabourAmount(amount);
-    setRate(hours > 0 ? Math.round((amount / hours) * 100) / 100 : 80);
+    setRate(hours > 0 ? Math.round((amount / hours) * 100) / 100 : companyRates.labourRate);
     setTravelAmount(parseFloat(invoice.travel_amount));
     setTravelKm(parseFloat(invoice.total_distance_km));
     setKmRate(parseFloat(invoice.km_rate).toFixed(2));
@@ -290,14 +292,14 @@ export function Invoices() {
     setEditingInvoice(null);
     setLabourAmount(0);
     setLabourHours(0);
-    setRate(80);
+    setRate(companyRates.labourRate);
     setTravelAmount(0);
     setTravelKm(0);
     setMaterialsAmount(0);
     setInventoryMaterials(0);
     setDumpFee(0);
     setAdminFee(0);
-    setKmRate('1.50');
+    setKmRate(companyRates.billableKmRate.toFixed(2));
     setIncludeHst(true);
     setScopeOfWork('');
     setNotes('');
@@ -313,11 +315,11 @@ export function Invoices() {
       setInventoryMaterials(parseFloat(preview.inventory_materials));
       // Seeded from the resolved rate, not left at the hardcoded default: the form posts
       // this value back, so a job or estimate km rate would otherwise be silently
-      // re-priced to 1.50 on submit.
+      // re-priced to the company's standard km rate on submit.
       setKmRate(preview.km_rate);
       const hours = parseFloat(preview.labour_hours);
       const amount = parseFloat(preview.labour_amount);
-      setRate(hours > 0 ? Math.round((amount / hours) * 100) / 100 : 80);
+      setRate(hours > 0 ? Math.round((amount / hours) * 100) / 100 : companyRates.labourRate);
       setInvoiceNumber(preview.invoice_number);
       setStep('details');
     }
@@ -1131,7 +1133,7 @@ export function Invoices() {
                         admin_fee: adminFee,
                         total_labour_hours: labourHours,
                         total_distance_km: travelKm,
-                        km_rate: parseFloat(kmRate) || 1.50,
+                        km_rate: parseFloat(kmRate) || companyRates.billableKmRate,
                         scope_of_work: scopeOfWork || undefined,
                         notes: notes || undefined,
                         include_hst: includeHst,
