@@ -1,11 +1,13 @@
 """
 Email service using Resend
 """
+import html
+
 import resend
 from ..config import settings
 
 
-def send_password_reset_email(to_email: str, reset_token: str) -> None:
+def send_password_reset_email(to_email: str, reset_token: str, company_name: str) -> None:
     """Send a password reset email with a link containing the reset token"""
     if not settings.RESEND_API_KEY:
         raise RuntimeError("RESEND_API_KEY is not configured")
@@ -21,7 +23,7 @@ def send_password_reset_email(to_email: str, reset_token: str) -> None:
         "html": f"""
         <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px;">
             <h2 style="color: #333;">Reset Your Password</h2>
-            <p>You requested a password reset for your OBATEK account.</p>
+            <p>You requested a password reset for your {html.escape(company_name)} account on OBATEK.</p>
             <p>Click the button below to set a new password. This link expires in {settings.PASSWORD_RESET_EXPIRE_MINUTES} minutes.</p>
             <a href="{reset_link}"
                style="display: inline-block; background-color: #2563eb; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; margin: 16px 0;">

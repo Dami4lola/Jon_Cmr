@@ -224,12 +224,8 @@ MAPBOX_ACCESS_TOKEN=your-mapbox-access-token
 UPLOAD_DIR=uploads
 MAX_FILE_SIZE_MB=10
 
-# Office address (used as origin for distance calculations)
-OFFICE_ADDRESS=244 Bell Street North, K1R 5T7, Ottawa, Ontario, Canada
-
-# Company card last-4-digits (comma-separated)
-# Receipts paid with these cards are NOT reimbursed to workers
-COMPANY_CARD_DIGITS=5564
+# The office address, company card digits, HST number and other business details
+# are set per company on the company table, not here.
 ```
 
 ### Frontend (.env)
@@ -648,7 +644,7 @@ Note: company_materials is NOT added (company already paid)
 
 ### Company Card Detection
 
-Card last-4-digits are checked against `COMPANY_CARD_DIGITS` env var (default: "5564"). If match, receipts are NOT reimbursed to the worker.
+Card last-4-digits are meant to be checked against the company's `company_card_digits` (no code reads it yet). If match, receipts are NOT reimbursed to the worker.
 
 ---
 

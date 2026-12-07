@@ -7,6 +7,7 @@ from sqlmodel import select
 
 from ..models import Client, Job
 from ..schemas.client import ClientCreate, ClientUpdate, ClientResponse
+from ..services.companies import office_address_for_session
 from ..services.distance import calculate_distance
 from .deps import DBSession, ManagerUser, EstimatorUser
 
@@ -97,7 +98,7 @@ def update_client(
             select(Job).where(Job.client_id == client_id, Job.address_override == None)
         ).all()
         for job in jobs:
-            distance = calculate_distance(client.address)
+            distance = calculate_distance(office_address_for_session(session), client.address)
             if distance is not None:
                 job.calculated_distance_km = distance
                 session.add(job)

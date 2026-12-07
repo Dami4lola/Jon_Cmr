@@ -491,7 +491,7 @@ def upload_receipts(
 
         logger.info(f"Processing file: {filename}, type={content_type}, size={len(content)} bytes")
 
-        public_url = upload_file_to_s3(content, filename, content_type)
+        public_url = upload_file_to_s3(content, filename, content_type, company_id=current_user.company_id)
 
         receipt = Receipt(
             timesheet_id=timesheet_id,

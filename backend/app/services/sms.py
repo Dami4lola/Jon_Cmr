@@ -47,6 +47,7 @@ def send_sms(to_phone: str, body: str) -> str | None:
 
 
 def send_job_reminder(
+    company_name: str,
     client_name: str,
     client_phone: str,
     job_title: str,
@@ -57,7 +58,7 @@ def send_job_reminder(
     """Send a job reminder SMS. Returns (twilio_sid, message_body)."""
     time_str = f" at {scheduled_time}" if scheduled_time else ""
     body = (
-        f"Hi {client_name}, this is a reminder from OBATEK. "
+        f"Hi {client_name}, this is a reminder from {company_name}. "
         f"Your job \"{job_title}\" is scheduled for {scheduled_date}{time_str} "
         f"at {job_address}. "
         f"Please ensure site access is available. "

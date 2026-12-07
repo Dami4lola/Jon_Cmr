@@ -47,20 +47,10 @@ class Settings:
     # File uploads
     MAX_FILE_SIZE_MB: int = config("MAX_FILE_SIZE_MB", default=10, cast=int)
 
-    # Office address for distance calculations
-    OFFICE_ADDRESS: str = config(
-        "OFFICE_ADDRESS",
-        default="867 Brooke Valley Road, Perth, Ontario, Canada"
-    )
-
-    # Company card digits (comma-separated list of last 4 digits)
-    # Receipts paid with these cards won't be reimbursed to workers
-    COMPANY_CARD_DIGITS: str = config("COMPANY_CARD_DIGITS", default="5564")
-
     # AWS S3
     AWS_ACCESS_KEY_ID: str = config("AWS_ACCESS_KEY_ID", default="")
     AWS_SECRET_ACCESS_KEY: str = config("AWS_SECRET_ACCESS_KEY", default="")
-    AWS_S3_BUCKET_NAME: str = config("AWS_S3_BUCKET_NAME", default="justjonreceipts")
+    AWS_S3_BUCKET_NAME: str = config("AWS_S3_BUCKET_NAME", default="")
     AWS_S3_REGION: str = config("AWS_S3_REGION", default="us-east-2")
 
     # Email (Resend)

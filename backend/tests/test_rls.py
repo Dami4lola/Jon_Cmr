@@ -335,7 +335,7 @@ class TestTheAppAsAppUser:
                 yield session
 
         self.emailed = []
-        monkeypatch.setattr(auth_api, "send_password_reset_email", lambda email, token: self.emailed.append(token))
+        monkeypatch.setattr(auth_api, "send_password_reset_email", lambda email, token, company_name: self.emailed.append(token))
         app.dependency_overrides[deps.get_session] = app_user_session
         yield TestClient(app)
         app.dependency_overrides.clear()

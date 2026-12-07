@@ -14,6 +14,7 @@ from decimal import Decimal
 import pytest
 
 from app.api.timesheets import _build_payout_preview, timesheet_to_response
+from app.services.branding import CompanyBranding
 from app.services.job_cost import compute_entry_payout, compute_timesheet_cost
 
 from .test_payroll_characterization import build_summary, make_job, make_timesheet, make_worker
@@ -218,7 +219,7 @@ class TestPayslipRendering:
         import datetime as dt
         from app.services.payroll_pdf import generate_payroll_pdf
 
-        return generate_payroll_pdf(self._summary(entries), dt.date(2026, 1, 1), dt.date(2026, 1, 31))
+        return generate_payroll_pdf(self._summary(entries), dt.date(2026, 1, 1), dt.date(2026, 1, 31), CompanyBranding(name="Test Co"))
 
     def test_truck_only_period_renders(self):
         """Regression: the truck footnote crashed on a period with no minimum applied."""

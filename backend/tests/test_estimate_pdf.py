@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.models import Client, Estimate, EstimateScaffoldingRow, EstimateTask
+from app.services.branding import CompanyBranding
 from app.services.estimate_pdf import (
     EstimatePdfVersion,
     _charges_table_rows,
@@ -16,6 +17,7 @@ from app.services.estimate_pdf import (
     generate_estimate_pdf,
 )
 
+BRANDING = CompanyBranding(name="Maple Builders", address="1 Oak St, Kingston, ON")
 INTERNAL_LINES = {"Labour", "Kms", "Materials (before tax)", "Admin Fee", "Scaffolding", "Dump Fee"}
 
 
@@ -81,7 +83,7 @@ class TestGenerateEstimatePdf:
         estimate.scope_of_work = "**Bathroom** walls < 8ft & tile\nCustomer supplies vanity"
         estimate.notes = "Bring **two** ladders & a <saw>"
         for version in EstimatePdfVersion:
-            assert generate_estimate_pdf(estimate, version)[:4] == b"%PDF"
+            assert generate_estimate_pdf(estimate, version, branding=BRANDING)[:4] == b"%PDF"
 
 
 def _albert_lo_estimate():
@@ -178,7 +180,7 @@ class TestPageLayout:
     def test_detailed_copy_of_the_sample_job_fits_on_one_page(self):
         estimate = _albert_lo_estimate()
         estimate.scope_of_work = SAMPLE_SCOPE
-        assert _page_count(generate_estimate_pdf(estimate, EstimatePdfVersion.DETAILED)) == 1
+        assert _page_count(generate_estimate_pdf(estimate, EstimatePdfVersion.DETAILED, branding=BRANDING)) == 1
 
     def test_long_task_descriptions_render_in_the_full_copy(self):
         estimate = _albert_lo_estimate()
@@ -187,7 +189,7 @@ class TestPageLayout:
                          hours=Decimal("7.5"), uses_heavy_equipment=True, uses_redseal=True, sort_order=order)
             for phase in ("preplanning", "build", "finishing") for order in range(6)
         ]
-        assert _page_count(generate_estimate_pdf(estimate, EstimatePdfVersion.FULL)) > 1
+        assert _page_count(generate_estimate_pdf(estimate, EstimatePdfVersion.FULL, branding=BRANDING)) > 1
 
 
 class TestClientDetailsMarkup:
@@ -196,7 +198,7 @@ class TestClientDetailsMarkup:
         estimate.client.name = "Tom's <b>Reno"
         estimate.client.address = "Lot <font>4"
         for version in EstimatePdfVersion:
-            assert generate_estimate_pdf(estimate, version)[:4] == b"%PDF"
+            assert generate_estimate_pdf(estimate, version, branding=BRANDING)[:4] == b"%PDF"
         lines = _meta_lines(estimate, EstimatePdfVersion.DETAILED)
         assert "Client: Tom's &lt;b&gt;Reno" in lines
         assert "Address: Lot &lt;font&gt;4" in lines

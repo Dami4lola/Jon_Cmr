@@ -2,7 +2,8 @@
 Background scheduler for automatic SMS reminders
 """
 import logging
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
@@ -11,7 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from ..config import settings
 from ..database import engine
-from ..models import Job, SmsLog
+from ..models import Company, Job, SmsLog
 from ..tenancy import scope_to_company
 from .auth_lookup import active_company_ids
 from .sms import send_job_reminder
@@ -35,9 +36,10 @@ def check_and_send_reminders():
 def _send_company_reminders(company_id: int):
     with Session(engine) as session:
         scope_to_company(session, company_id)
-        now = datetime.utcnow()
+        company = session.get(Company, company_id)
+        now = datetime.now(ZoneInfo(company.timezone))
         cutoff_date = (now + timedelta(hours=settings.SMS_REMINDER_HOURS_BEFORE)).date()
-        today = date.today()
+        today = now.date()
 
         jobs = session.exec(
             select(Job)
@@ -66,6 +68,7 @@ def _send_company_reminders(company_id: int):
             job_address = job.get_job_address()
 
             sid, body = send_job_reminder(
+                company_name=company.name,
                 client_name=job.client.name,
                 client_phone=job.client.phone_number,
                 job_title=job.title,

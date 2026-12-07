@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlmodel import select
 
 from ..config import settings
-from ..models import ACTIVE_COMPANY_STATUSES, PasswordResetToken, User, Worker
+from ..models import ACTIVE_COMPANY_STATUSES, Company, PasswordResetToken, User, Worker
 from ..schemas.auth import Token, RegisterRequest, UserResponse, ForgotPasswordRequest, ResetPasswordRequest, ChangePasswordRequest, MessageResponse
 from ..services.auth import decode_token, get_password_hash, token_hash, verify_and_upgrade_password, verify_password
 from ..services.auth_lookup import find_account_by_email, find_login, find_reset_token
@@ -226,8 +226,9 @@ def forgot_password(
     if account and account.user_is_active:
         scope_to_company(session, account.company_id)
         token = issue_password_reset(session, account.user_id)
+        company_name = session.get(Company, account.company_id).name
         try:
-            send_password_reset_email(data.email, token)
+            send_password_reset_email(data.email, token, company_name)
         except Exception:
             # Log but don't expose email sending failures to the user
             logger.exception("Password reset email failed to send")

@@ -23,7 +23,8 @@ def standard_plan_id(session: Session) -> int:
 
 def add_company(engine, company_id: int = TEST_COMPANY_ID, slug: str = "test-co", **fields) -> int:
     with Session(engine) as session:
-        session.add(Company(id=company_id, name=f"Company {slug}", slug=slug, plan_id=standard_plan_id(session), **fields))
+        fields.setdefault("name", f"Company {slug}")
+        session.add(Company(id=company_id, slug=slug, plan_id=standard_plan_id(session), **fields))
         session.commit()
     return company_id
 

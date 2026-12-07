@@ -13,7 +13,8 @@ from ..models import Job, Worker, Client, JobWorkerLink, JobWorkerSchedule, JobP
 from ..schemas.job import JobCreate, JobUpdate, JobResponse, JobPhotoResponse, CalendarEvent, WorkerScheduleEntry
 from ..schemas.client import ClientBrief
 from ..schemas.worker import WorkerBrief
-from ..services.distance import calculate_distance, get_distance_info
+from ..services.companies import office_address_for_session
+from ..services.distance import calculate_distance
 from ..services.s3 import upload_file_to_s3, delete_file_from_s3, generate_presigned_url
 from .deps import DBSession, CurrentUser, CurrentWorker, ManagerUser
 
@@ -158,7 +159,7 @@ def create_job(
 
     # Calculate distance
     job_address = data.address_override or client.address
-    distance = calculate_distance(job_address)
+    distance = calculate_distance(office_address_for_session(session), job_address)
     if distance:
         job.calculated_distance_km = distance
 
@@ -357,7 +358,7 @@ def get_job_distance(
 
     # If distance not calculated, try to calculate
     if job.calculated_distance_km is None:
-        distance = calculate_distance(job_address)
+        distance = calculate_distance(office_address_for_session(session), job_address)
         if distance:
             job.calculated_distance_km = distance
             session.add(job)
@@ -390,7 +391,7 @@ def recalculate_all_distances(
         if not job_address:
             failed.append({"job_id": job.id, "reason": "No address"})
             continue
-        distance = calculate_distance(job_address)
+        distance = calculate_distance(office_address_for_session(session), job_address)
         if distance:
             job.calculated_distance_km = distance
             session.add(job)
@@ -475,7 +476,7 @@ def update_job(
     if data.address_override is not None or data.client_id is not None:
         client = session.get(Client, job.client_id)
         job_address = job.address_override or (client.address if client else "")
-        distance = calculate_distance(job_address)
+        distance = calculate_distance(office_address_for_session(session), job_address)
         if distance:
             job.calculated_distance_km = distance
 
@@ -598,6 +599,7 @@ def upload_job_photos(
             file_bytes=contents,
             filename=file.filename or "photo.jpg",
             content_type=file.content_type,
+            company_id=current_user.company_id,
             prefix=f"jobs/{job_id}",
         )
 

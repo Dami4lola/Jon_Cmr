@@ -1,13 +1,13 @@
 """
-PDF Estimate Generation for Just Jon Handyman Services
+PDF estimate generation, in the company's branding.
 Uses ReportLab. Layout mirrors the business's own "Work Estimate" template
 (plain white header, simple 2-column charges table, disclaimer/signature
 block at the bottom) rather than a generic invoice-style design.
 """
-import os
 import re
 from dataclasses import dataclass
 from enum import Enum
+from functools import partial
 from io import BytesIO
 from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import letter
@@ -18,14 +18,8 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_LEFT
 
 from ..models import Estimate
+from .branding import CompanyBranding, draw_logo
 from .job_prep import PHASE_LABELS, PHASE_ORDER
-
-# Company info
-COMPANY_NAME = "Just Jon Industries INC."
-COMPANY_ADDRESS = "867 Brooke Valley Road, Perth, ON"
-COMPANY_HST = "HST# 709114680RT0001"
-COMPANY_PHONE = "613-200-9362"
-COMPANY_EMAIL = "justjonindustries@gmail.com"
 
 # Theme
 THEME_COLOR = colors.HexColor("#1a1a2e")
@@ -33,8 +27,6 @@ ACCENT_COLOR = colors.HexColor("#2c5f78")
 TEXT_COLOR = colors.HexColor("#333333")
 LIGHT_BG = colors.HexColor("#f0f0f0")
 BORDER_COLOR = colors.HexColor("#999999")
-
-LOGO_PATH = os.path.join(os.path.dirname(__file__), "justjon_logo.png")
 
 
 class EstimatePdfVersion(str, Enum):
@@ -79,7 +71,7 @@ def _line_spacing(version: EstimatePdfVersion) -> LineSpacing:
 
 
 
-def draw_header_footer(canvas, doc):
+def draw_header_footer(branding: CompanyBranding, canvas, doc):
     """Draw the static company header and footer credit line on every page."""
     canvas.saveState()
     page_width, page_height = letter
@@ -89,31 +81,20 @@ def draw_header_footer(canvas, doc):
 
     canvas.setFillColor(TEXT_COLOR)
     canvas.setFont("Helvetica-Bold", 10)
-    canvas.drawString(left_x, top_y, COMPANY_NAME)
+    canvas.drawString(left_x, top_y, branding.document_name)
 
     canvas.setFont("Helvetica", 9)
-    canvas.drawString(left_x, top_y - 14, COMPANY_ADDRESS)
-    canvas.drawString(left_x, top_y - 26, COMPANY_HST)
-    canvas.drawString(left_x, top_y - 38, COMPANY_PHONE)
-    canvas.drawString(left_x, top_y - 50, COMPANY_EMAIL)
+    for i, line in enumerate(branding.contact_lines()):
+        canvas.drawString(left_x, top_y - 14 - 12 * i, line)
 
     right_x = page_width - 0.5 * inch
-    if os.path.exists(LOGO_PATH):
-        try:
-            canvas.drawImage(
-                LOGO_PATH,
-                right_x - 1.6 * inch,
-                page_height - 1.5 * inch,
-                width=1.6 * inch,
-                height=1.15 * inch,
-                preserveAspectRatio=True,
-                anchor="n",
-                mask="auto",
-            )
-        except Exception:
-            _draw_logo_text(canvas, right_x, top_y)
-    else:
-        _draw_logo_text(canvas, right_x, top_y)
+    drew_logo = draw_logo(
+        canvas, branding,
+        right_x - 1.6 * inch, page_height - 1.5 * inch,
+        1.6 * inch, 1.15 * inch, anchor="n",
+    )
+    if not drew_logo:
+        _draw_logo_text(canvas, branding, right_x, top_y)
 
     # --- FOOTER: just the branding credit line, page by page ---
     canvas.setFont("Helvetica", 7)
@@ -123,13 +104,11 @@ def draw_header_footer(canvas, doc):
     canvas.restoreState()
 
 
-def _draw_logo_text(canvas, right_x, top_y):
+def _draw_logo_text(canvas, branding: CompanyBranding, right_x, top_y):
     """Fallback: draw company name as styled text instead of logo image."""
     canvas.setFont("Helvetica-Bold", 14)
     canvas.setFillColor(ACCENT_COLOR)
-    canvas.drawRightString(right_x, top_y - 10, "Just Jon")
-    canvas.setFont("Helvetica", 10)
-    canvas.drawRightString(right_x, top_y - 26, "Handyman Services")
+    canvas.drawRightString(right_x, top_y - 10, branding.name)
 
 
 def _amount_or_slash(value, currency_sign: str = "$") -> str:
@@ -300,7 +279,7 @@ def _meta_lines(estimate: Estimate, version: EstimatePdfVersion) -> list[str]:
 
 
 def generate_estimate_pdf(
-    estimate: Estimate, version: EstimatePdfVersion = EstimatePdfVersion.FULL
+    estimate: Estimate, version: EstimatePdfVersion = EstimatePdfVersion.FULL, *, branding: CompanyBranding
 ) -> bytes:
     """Generate a PDF estimate and return it as bytes. See EstimatePdfVersion for what each copy shows."""
     buffer = BytesIO()
@@ -494,7 +473,8 @@ def generate_estimate_pdf(
         ),
     ]))
 
-    doc.build(elements, onFirstPage=draw_header_footer, onLaterPages=draw_header_footer)
+    header_footer = partial(draw_header_footer, branding)
+    doc.build(elements, onFirstPage=header_footer, onLaterPages=header_footer)
 
     buffer.seek(0)
     return buffer.getvalue()

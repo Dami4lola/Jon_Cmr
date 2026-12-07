@@ -31,3 +31,11 @@ def rates_for_session(session: Session) -> CompanyRates:
         raise CompanyScopeError("Company rates asked for on a session with no company")
     return CompanyRates.for_company(session.get(Company, company_id))
 
+
+
+def office_address_for_session(session: Session) -> str | None:
+    """Where the session's company measures travel distances from, if it has set one."""
+    company_id = session_company_id(session)
+    if company_id is None:
+        raise CompanyScopeError("Office address requested from a session with no company")
+    return session.get(Company, company_id).office_address

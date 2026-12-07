@@ -57,7 +57,7 @@ def client(engine, monkeypatch):
         with Session(engine) as session:
             yield session
 
-    monkeypatch.setattr(estimates_api, "calculate_distance", lambda address: Decimal("10"))
+    monkeypatch.setattr(estimates_api, "calculate_distance", lambda origin, address: Decimal("10"))
     app.dependency_overrides[deps.get_session] = override_get_session
     yield TestClient(app)
     app.dependency_overrides.clear()

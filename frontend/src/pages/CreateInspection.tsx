@@ -296,7 +296,7 @@ export function CreateInspection() {
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Inventory used (Just Jon or Personal) (optional)
+                Inventory used (company or personal) (optional)
               </label>
               <textarea
                 value={inventoryUsed}

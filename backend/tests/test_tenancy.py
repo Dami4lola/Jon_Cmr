@@ -230,3 +230,21 @@ class TestSessionGuards:
         with allow_all_companies(Session(engine)) as session:
             remaining = session.exec(select(JobWorkerSchedule)).all()
         assert [row.job_id for row in remaining] == [bravo["job_id"]]
+
+
+class TestEachCompanysOwnDetails:
+    def test_distances_are_measured_from_your_own_office(self, client, engine, monkeypatch, two_companies):
+        from app.api import estimates as estimates_api
+        alpha, bravo = two_companies
+        with Session(engine) as session:
+            session.get(Company, COMPANY_A).office_address = "1 Alpha Way, Kingston, ON"
+            session.commit()
+        origins = []
+        monkeypatch.setattr(estimates_api, "calculate_distance",
+                            lambda origin, address: origins.append(origin) or Decimal("12"))
+
+        for company in (alpha, bravo):
+            client.post("/api/estimates/distance-preview", headers=company["manager"], json={"address": "5 Site Rd"})
+
+        # Bravo has set no office address, so it is measured from nowhere, never from Alpha's.
+        assert origins == ["1 Alpha Way, Kingston, ON", None]

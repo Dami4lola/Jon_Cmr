@@ -215,7 +215,7 @@ class TestPasswordReset:
     @pytest.fixture
     def emailed(self, monkeypatch):
         sent = []
-        monkeypatch.setattr(auth_api, "send_password_reset_email", lambda email, token: sent.append(token))
+        monkeypatch.setattr(auth_api, "send_password_reset_email", lambda email, token, company_name: sent.append(token))
         return sent
 
     def request_reset(self, client, emailed) -> str:

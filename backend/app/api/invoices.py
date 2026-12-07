@@ -42,6 +42,7 @@ from ..services.job_cost import (  # noqa: F401
 )
 from ..services.job_cost import BILLABLE_KM_RATE as DEFAULT_KM_RATE  # noqa: F401
 from ..services.app_settings import get_setting_value
+from ..services.branding import branding_for_session
 from ..services.companies import rates_for_session
 from .deps import DBSession, ManagerUser, AdminUser
 
@@ -516,7 +517,7 @@ def download_invoice_pdf(
             detail="Invoice not found",
         )
 
-    pdf_content = generate_invoice_pdf(invoice, invoice.job.client)
+    pdf_content = generate_invoice_pdf(invoice, invoice.job.client, branding_for_session(session))
 
     disposition = "inline" if inline else "attachment"
     filename = f"Invoice_{invoice.invoice_number}.pdf"

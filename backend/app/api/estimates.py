@@ -16,7 +16,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from ..services.app_settings import get_setting_value, set_setting_value
-from ..services.companies import rates_for_session, scope_to_only_active_company
+from ..services.companies import office_address_for_session, rates_for_session, scope_to_only_active_company
+from ..services.branding import branding_for_session
 from ..models import (
     Estimate,
     EstimateTask,
@@ -226,7 +227,7 @@ def quick_quote(request: Request, data: QuickQuoteRequest, session: UnscopedSess
     rate = _get_job_type_rate(session, job_type)
     admin_fee = _get_setting(session, "quick_quote_admin_fee", DEFAULT_ADMIN_FEE)
 
-    distance_km = calculate_distance(data.address)
+    distance_km = calculate_distance(office_address_for_session(session), data.address)
 
     company_rates = rates_for_session(session)
     amounts = calculate_quick_estimate(
@@ -282,9 +283,9 @@ def update_admin_fee(data: AdminFeeUpdate, session: DBSession, current_user: Man
 
 
 @router.post("/distance-preview", response_model=DistancePreviewResponse)
-def distance_preview(data: DistancePreviewRequest, current_user: EstimatorUser):
+def distance_preview(data: DistancePreviewRequest, session: DBSession, current_user: EstimatorUser):
     """Manager-only: preview round-trip travel km for an address before a job is created"""
-    distance_km = calculate_distance(data.address)
+    distance_km = calculate_distance(office_address_for_session(session), data.address)
     return DistancePreviewResponse(distance_km=distance_km, address=data.address)
 
 
@@ -1035,7 +1036,7 @@ def convert_estimate_to_job(
     job_address = address_override or client.address
     # The estimate's distance wins: it is manager-tuned for staging yards and ferries,
     # and reusing it keeps the invoice's travel line matching what was quoted.
-    distance = estimate.distance_km or calculate_distance(job_address)
+    distance = estimate.distance_km or calculate_distance(office_address_for_session(session), job_address)
 
     job = Job(
         client_id=client.id,
@@ -1124,7 +1125,7 @@ def download_estimate_pdf(
 
     if version is None:
         version = EstimatePdfVersion.CUSTOMER if customer else EstimatePdfVersion.FULL
-    pdf_content = generate_estimate_pdf(estimate, version)
+    pdf_content = generate_estimate_pdf(estimate, version, branding=branding_for_session(session))
 
     disposition = "inline" if inline else "attachment"
     suffix = "" if version == EstimatePdfVersion.FULL else f"_{version.value.title()}"

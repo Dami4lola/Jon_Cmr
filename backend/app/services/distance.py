@@ -1,6 +1,9 @@
 """
 Distance calculation service.
 
+Distances run from the company's office (company.office_address) to the job site and
+back. A company with no office address gets no distance rather than someone else's.
+
 Google Maps Distance Matrix is the primary provider. Mapbox (Geocoding + Directions)
 is tried only when Google cannot answer at all - outage, quota, bad key - so a Google
 problem no longer silently prices travel at $0.
@@ -52,14 +55,14 @@ def _get_json(url: str, params: dict, timeout: int, provider: str) -> dict:
         raise _ProviderUnavailable(f"{provider} returned a non-JSON response") from e
 
 
-def _google_route(destination: str) -> _Route:
+def _google_route(origin: str, destination: str) -> _Route:
     if not settings.GOOGLE_MAPS_API_KEY:
         raise _ProviderUnavailable("GOOGLE_MAPS_API_KEY not set")
 
     data = _get_json(
         GOOGLE_DISTANCE_MATRIX_URL,
         {
-            "origins": settings.OFFICE_ADDRESS,
+            "origins": origin,
             "destinations": destination,
             "key": settings.GOOGLE_MAPS_API_KEY,
             "units": "metric",
@@ -119,13 +122,13 @@ def _format_duration(seconds: float) -> str:
     return " ".join(parts)
 
 
-def _mapbox_route(destination: str) -> _Route:
+def _mapbox_route(origin: str, destination: str) -> _Route:
     if not settings.MAPBOX_ACCESS_TOKEN:
         raise _ProviderUnavailable("MAPBOX_ACCESS_TOKEN not set")
 
     # Not cached: the fallback is rare, and Mapbox's terms restrict storing
     # temporary geocoding results.
-    office = _mapbox_geocode(settings.OFFICE_ADDRESS)
+    office = _mapbox_geocode(origin)
     dest = _mapbox_geocode(destination, proximity=office)
 
     coords = f"{office[0]},{office[1]};{dest[0]},{dest[1]}"
@@ -152,7 +155,7 @@ def _mapbox_route(destination: str) -> _Route:
         raise _ProviderUnavailable(f"Mapbox directions returned an invalid response: {e}") from e
 
 
-def _lookup_route(destination: str) -> _Route:
+def _lookup_route(origin: str, destination: str) -> _Route:
     """
     Google first, Mapbox only if Google could not answer.
 
@@ -161,7 +164,7 @@ def _lookup_route(destination: str) -> _Route:
     billed travel charge.
     """
     try:
-        return _google_route(destination)
+        return _google_route(origin, destination)
     except _ProviderUnavailable as google_error:
         if not settings.MAPBOX_ACCESS_TOKEN:
             raise
@@ -170,27 +173,31 @@ def _lookup_route(destination: str) -> _Route:
             "falling back to Mapbox"
         )
 
-    route = _mapbox_route(destination)
+    route = _mapbox_route(origin, destination)
     logger.warning(f"Distance for '{destination}' served by Mapbox fallback")
     return route
 
 
-def calculate_distance(destination: str) -> Decimal | None:
+def calculate_distance(origin: str | None, destination: str) -> Decimal | None:
     """
-    Calculate round trip distance from office to destination.
+    Calculate round trip distance from the office to the destination.
 
     Args:
+        origin: The company's office address
         destination: The destination address
 
     Returns:
         Round trip distance in kilometers, or None if calculation fails
     """
+    if not origin:
+        logger.warning("The company has no office address, so no distance is calculated")
+        return None
     if not destination:
         logger.warning("No destination address provided for distance calculation")
         return None
 
     try:
-        route = _lookup_route(destination)
+        route = _lookup_route(origin, destination)
     except _RouteNotFound as e:
         logger.warning(f"Distance lookup for '{destination}': {e}")
         return None
@@ -202,11 +209,12 @@ def calculate_distance(destination: str) -> Decimal | None:
     return Decimal(str(math.ceil(round_trip_km)))
 
 
-def get_distance_info(destination: str) -> dict:
+def get_distance_info(origin: str | None, destination: str) -> dict:
     """
-    Get detailed distance information from office to destination.
+    Get detailed distance information from the office to the destination.
 
     Args:
+        origin: The company's office address.
         destination: The destination address string.
 
     Returns:
@@ -224,11 +232,14 @@ def get_distance_info(destination: str) -> dict:
     if not settings.GOOGLE_MAPS_API_KEY and not settings.MAPBOX_ACCESS_TOKEN:
         return {"error": "No distance provider configured (Google Maps or Mapbox)"}
 
+    if not origin:
+        return {"error": "Set the company's office address to calculate distances"}
+
     if not destination:
         return {"error": "No destination address provided"}
 
     try:
-        route = _lookup_route(destination)
+        route = _lookup_route(origin, destination)
     except (_RouteNotFound, _ProviderUnavailable) as e:
         return {"error": str(e)}
 
@@ -237,6 +248,6 @@ def get_distance_info(destination: str) -> dict:
         "one_way_km": math.ceil(one_way_km),
         "round_trip_km": math.ceil(one_way_km * 2),
         "duration_one_way": route.duration_text,
-        "origin": settings.OFFICE_ADDRESS,
+        "origin": origin,
         "destination": destination,
     }

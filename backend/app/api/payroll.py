@@ -32,6 +32,7 @@ from ..services.job_cost import (  # noqa: F401
     compute_worker_payout,
     CompanyRates,
 )
+from ..services.branding import branding_for_session
 from ..services.companies import rates_for_session
 from .deps import DBSession, ManagerUser
 
@@ -197,8 +198,9 @@ def process_payroll_period(
 
     # Generate PDFs
     worker_pdfs: list[tuple[str, bytes]] = []
+    branding = branding_for_session(session)
     for summary in summaries:
-        pdf_bytes = generate_payroll_pdf(summary, data.start_date, data.end_date)
+        pdf_bytes = generate_payroll_pdf(summary, data.start_date, data.end_date, branding)
         safe_name = summary.worker_name.replace(" ", "_").replace("/", "_")
         filename = f"Payroll_{safe_name}_{data.start_date}_{data.end_date}.pdf"
         worker_pdfs.append((filename, pdf_bytes))

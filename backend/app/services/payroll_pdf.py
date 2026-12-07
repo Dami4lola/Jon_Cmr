@@ -1,8 +1,8 @@
 """
-PDF Payroll Summary Generation for Just Jon Handyman Services
+PDF payroll summary generation, in the company's branding
 Uses ReportLab to generate per-worker payroll summaries
 """
-import os
+from functools import partial
 from io import BytesIO
 from datetime import date
 from decimal import Decimal
@@ -14,9 +14,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_RIGHT, TA_CENTER
 
 from ..schemas.payroll import PayrollWorkerSummary
-
-# Company info
-COMPANY_NAME = "Just Jon Industries INC."
+from .branding import CompanyBranding, draw_logo
 
 # Theme (matches invoice_pdf.py)
 THEME_COLOR = colors.HexColor("#1a1a2e")
@@ -25,15 +23,13 @@ TEXT_COLOR = colors.HexColor("#333333")
 LIGHT_BG = colors.HexColor("#f8f9fa")
 BORDER_COLOR = colors.HexColor("#dee2e6")
 
-LOGO_PATH = os.path.join(os.path.dirname(__file__), "justjon_logo.png")
-
 
 def _fmt(val: Decimal) -> str:
     """Format a Decimal as currency string."""
     return f"${val:,.2f}"
 
 
-def _draw_header_footer(canvas, doc):
+def _draw_header_footer(branding: CompanyBranding, canvas, doc):
     """Draw static header and footer on every page."""
     canvas.saveState()
     page_width, page_height = letter
@@ -52,28 +48,18 @@ def _draw_header_footer(canvas, doc):
     canvas.drawString(left_x, top_y, "PAYROLL SUMMARY")
 
     canvas.setFont("Helvetica", 9)
-    canvas.drawString(left_x, top_y - 22, COMPANY_NAME)
+    canvas.drawString(left_x, top_y - 22, branding.document_name)
 
     # Right side: Logo or text fallback
     right_x = page_width - 0.5 * inch
-    if os.path.exists(LOGO_PATH):
-        try:
-            canvas.drawImage(
-                LOGO_PATH,
-                right_x - 1.5 * inch,
-                page_height - header_height + 0.15 * inch,
-                width=1.5 * inch,
-                height=0.7 * inch,
-                preserveAspectRatio=True,
-                anchor="sw",
-                mask="auto",
-            )
-        except Exception:
-            canvas.setFont("Helvetica-Bold", 12)
-            canvas.drawRightString(right_x, top_y - 5, "Just Jon")
-    else:
+    drew_logo = draw_logo(
+        canvas, branding,
+        right_x - 1.5 * inch, page_height - header_height + 0.15 * inch,
+        1.5 * inch, 0.7 * inch, anchor="sw",
+    )
+    if not drew_logo:
         canvas.setFont("Helvetica-Bold", 12)
-        canvas.drawRightString(right_x, top_y - 5, "Just Jon")
+        canvas.drawRightString(right_x, top_y - 5, branding.name)
 
     # --- FOOTER ---
     canvas.setStrokeColor(BORDER_COLOR)
@@ -105,6 +91,7 @@ def generate_payroll_pdf(
     summary: PayrollWorkerSummary,
     start_date: date,
     end_date: date,
+    branding: CompanyBranding,
 ) -> bytes:
     """Generate a payroll summary PDF for a single worker. Returns bytes."""
     buffer = BytesIO()
@@ -306,7 +293,8 @@ def generate_payroll_pdf(
     totals_wrapper = Table([[None, t_totals]], colWidths=[3.0 * inch, 4.5 * inch])
     elements.append(totals_wrapper)
 
-    doc.build(elements, onFirstPage=_draw_header_footer, onLaterPages=_draw_header_footer)
+    header_footer = partial(_draw_header_footer, branding)
+    doc.build(elements, onFirstPage=header_footer, onLaterPages=header_footer)
 
     buffer.seek(0)
     return buffer.getvalue()

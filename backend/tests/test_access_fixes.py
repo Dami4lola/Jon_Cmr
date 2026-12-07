@@ -56,7 +56,7 @@ def client(engine):
 def s3_uploads(monkeypatch):
     uploaded = []
 
-    def fake_upload(file_bytes, filename, content_type, prefix="receipts"):
+    def fake_upload(file_bytes, filename, content_type, *, company_id, prefix="receipts"):
         url = f"https://bucket.s3.us-east-2.amazonaws.com/{prefix}/{filename}"
         uploaded.append(url)
         return url

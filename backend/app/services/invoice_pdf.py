@@ -1,8 +1,9 @@
 """
-PDF Invoice Generation for Just Jon Handyman Services
+PDF invoice generation, in the issuing company's branding
 Uses ReportLab to generate professional invoices
 """
-import os
+from decimal import Decimal
+from functools import partial
 from io import BytesIO
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.units import inch
@@ -12,13 +13,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_RIGHT
 
 from ..models import Invoice, Client
-
-# Company info
-COMPANY_NAME = "Just Jon Industries INC."
-COMPANY_ADDRESS = "867 Brooke Valley Road, Perth, ON"
-COMPANY_HST = "HST# 709114680RT0001"
-COMPANY_PHONE = "613-200-9362"
-COMPANY_EMAIL = "justjonindustries@gmail.com"
+from .branding import CompanyBranding, draw_logo
 
 # Theme
 THEME_COLOR = colors.HexColor("#1a1a2e")
@@ -27,10 +22,8 @@ TEXT_COLOR = colors.HexColor("#333333")
 LIGHT_BG = colors.HexColor("#f8f9fa")
 BORDER_COLOR = colors.HexColor("#dee2e6")
 
-LOGO_PATH = os.path.join(os.path.dirname(__file__), "justjon_logo.png")
 
-
-def draw_header_footer(canvas, doc):
+def draw_header_footer(branding: CompanyBranding, canvas, doc):
     """Draw static header and footer on every page."""
     canvas.saveState()
     page_width, page_height = letter
@@ -49,31 +42,21 @@ def draw_header_footer(canvas, doc):
     canvas.drawString(left_x, top_y, "INVOICE")
 
     canvas.setFont("Helvetica-Bold", 10)
-    canvas.drawString(left_x, top_y - 24, COMPANY_NAME)
+    canvas.drawString(left_x, top_y - 24, branding.document_name)
 
     canvas.setFont("Helvetica", 9)
-    canvas.drawString(left_x, top_y - 38, COMPANY_ADDRESS)
-    canvas.drawString(left_x, top_y - 50, COMPANY_HST)
-    canvas.drawString(left_x, top_y - 62, f"{COMPANY_PHONE}  |  {COMPANY_EMAIL}")
+    for i, line in enumerate(branding.contact_lines(phone_and_email_together=True)):
+        canvas.drawString(left_x, top_y - 38 - 12 * i, line)
 
     # Right side: Logo or text fallback
     right_x = page_width - 0.5 * inch
-    if os.path.exists(LOGO_PATH):
-        try:
-            canvas.drawImage(
-                LOGO_PATH,
-                right_x - 1.8 * inch,
-                page_height - header_height + 0.2 * inch,
-                width=1.8 * inch,
-                height=1.0 * inch,
-                preserveAspectRatio=True,
-                anchor="sw",
-                mask="auto",
-            )
-        except Exception:
-            _draw_logo_text(canvas, right_x, top_y)
-    else:
-        _draw_logo_text(canvas, right_x, top_y)
+    drew_logo = draw_logo(
+        canvas, branding,
+        right_x - 1.8 * inch, page_height - header_height + 0.2 * inch,
+        1.8 * inch, 1.0 * inch, anchor="sw",
+    )
+    if not drew_logo:
+        _draw_logo_text(canvas, branding, right_x, top_y)
 
     # --- FOOTER ---
     footer_top = 0.85 * inch
@@ -84,8 +67,8 @@ def draw_header_footer(canvas, doc):
     canvas.setFillColor(TEXT_COLOR)
     canvas.setFont("Helvetica", 8)
     y = footer_top - 14
-    canvas.drawString(0.5 * inch, y, f"E-transfer to {COMPANY_EMAIL} or cheque payable to {COMPANY_NAME}")
-    canvas.drawString(0.5 * inch, y - 12, "Total payable upon receipt. Overdue accounts subject to 2% monthly interest.")
+    canvas.drawString(0.5 * inch, y, branding.payment_instructions)
+    canvas.drawString(0.5 * inch, y - 12, branding.invoice_terms)
 
     # Powered by OBATEK (bottom right)
     canvas.setFont("Helvetica", 7)
@@ -95,13 +78,24 @@ def draw_header_footer(canvas, doc):
     canvas.restoreState()
 
 
-def _draw_logo_text(canvas, right_x, top_y):
+def _draw_logo_text(canvas, branding: CompanyBranding, right_x, top_y):
     """Fallback: draw company name as styled text instead of logo image."""
     canvas.setFont("Helvetica-Bold", 14)
     canvas.setFillColor(colors.white)
-    canvas.drawRightString(right_x, top_y - 10, "Just Jon")
-    canvas.setFont("Helvetica", 10)
-    canvas.drawRightString(right_x, top_y - 26, "Handyman Services")
+    canvas.drawRightString(right_x, top_y - 10, branding.name)
+
+
+def hst_label(invoice: Invoice, branding: CompanyBranding) -> str:
+    """
+    "HST (13%) - HST# ...". The rate is read back from the invoice's own figures, so a
+    reprint shows what was charged even if the company's rate has changed since.
+    """
+    parts = ["HST"]
+    if invoice.subtotal:
+        rate = (Decimal(invoice.hst_amount) / Decimal(invoice.subtotal) * 100).quantize(Decimal("0.1"))
+        parts.append(f"({rate.normalize():f}%)")
+    label = " ".join(parts)
+    return f"{label} - {branding.hst_line}" if branding.hst_line else label
 
 
 def _format_billing_period(invoice: Invoice) -> str | None:
@@ -121,7 +115,7 @@ def _format_billing_period(invoice: Invoice) -> str | None:
     return None
 
 
-def generate_invoice_pdf(invoice: Invoice, client: Client) -> bytes:
+def generate_invoice_pdf(invoice: Invoice, client: Client, branding: CompanyBranding) -> bytes:
     """Generate a PDF invoice and return it as bytes."""
     buffer = BytesIO()
 
@@ -268,7 +262,7 @@ def generate_invoice_pdf(invoice: Invoice, client: Client) -> bytes:
     # ==============================
     totals_data = [
         ["Subtotal", f"${invoice.subtotal:,.2f}"],
-        [f"HST (13%) - {COMPANY_HST}", f"${invoice.hst_amount:,.2f}"],
+        [hst_label(invoice, branding), f"${invoice.hst_amount:,.2f}"],
         ["Total Due", f"${invoice.total:,.2f}"],
     ]
 
@@ -300,7 +294,8 @@ def generate_invoice_pdf(invoice: Invoice, client: Client) -> bytes:
         elements.append(Spacer(1, 4))
         elements.append(Paragraph(invoice.notes, value_style))
 
-    doc.build(elements, onFirstPage=draw_header_footer, onLaterPages=draw_header_footer)
+    header_footer = partial(draw_header_footer, branding)
+    doc.build(elements, onFirstPage=header_footer, onLaterPages=header_footer)
 
     buffer.seek(0)
     return buffer.getvalue()

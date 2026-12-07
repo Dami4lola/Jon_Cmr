@@ -342,6 +342,7 @@ def upload_inspection_photos(
             file_bytes=file.file.read(),
             filename=os.path.basename(file.filename or "photo.jpg"),
             content_type=file.content_type,
+            company_id=current_user.company_id,
             prefix=f"inspections/{inspection.job_id}/{inspection.type}",
         )
         photo = InspectionPhoto(inspection_id=inspection_id, public_url=public_url)
