@@ -60,6 +60,13 @@ function BudgetPill({ job }: { job: JobFinancialsSummary }) {
   );
 }
 
+// Variance is quoted minus billed, so a positive figure is money still under the quotes.
+export function quoteVarianceLabel(variance: string): string {
+  const amount = parseFloat(variance);
+  if (amount === 0) return 'Billed exactly to quote';
+  return `${formatCurrency(Math.abs(amount))} ${amount > 0 ? 'under' : 'over'} quote`;
+}
+
 function BillableBar({ job }: { job: JobFinancialsSummary }) {
   if (job.budget_amount === null || parseFloat(job.budget_amount) === 0) return null;
 
@@ -472,10 +479,10 @@ export function JobFinancials() {
           </div>
           <div className="bg-white rounded-lg shadow p-4">
             <p className="text-sm text-gray-600">Over Quote</p>
-            <p className="text-2xl font-bold text-red-600">{totals.jobs_over_quote}</p>
-            <p className="text-xs text-gray-500 mt-1">
-              {formatCurrency(totals.total_variance)} variance
+            <p className={`text-2xl font-bold ${totals.jobs_over_quote > 0 ? 'text-red-600' : 'text-gray-900'}`}>
+              {totals.jobs_over_quote}
             </p>
+            <p className="text-xs text-gray-500 mt-1">{quoteVarianceLabel(totals.total_variance)}</p>
           </div>
         </div>
       )}

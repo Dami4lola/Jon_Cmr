@@ -14,6 +14,11 @@ const SUBMISSION_NOTICES: Partial<Record<InspectionSubmission['status'], string>
     'Inspection saved on this device, but the server refused it. See the reason below.',
 };
 
+export function viewLabel(photoCount: number): string {
+  if (photoCount === 0) return 'View';
+  return `View (${photoCount} ${photoCount === 1 ? 'photo' : 'photos'})`;
+}
+
 function SubmissionNotice() {
   const location = useLocation();
   const status = (location.state as { inspectionSubmission?: InspectionSubmission['status'] } | null)
@@ -133,7 +138,7 @@ function JobInspectionCard({ job }: { job: Job }) {
                 to={`/inspections/${preInspection.id}`}
                 className="text-sm text-obatek hover:underline"
               >
-                View ({preInspection.photos?.length || 0} photos)
+                {viewLabel(preInspection.photos?.length ?? 0)}
               </Link>
             ) : isSavedOnDevice('pre') ? null : (
               <Link
@@ -162,7 +167,7 @@ function JobInspectionCard({ job }: { job: Job }) {
                 to={`/inspections/${postInspection.id}`}
                 className="text-sm text-obatek hover:underline"
               >
-                View ({postInspection.photos?.length || 0} photos)
+                {viewLabel(postInspection.photos?.length ?? 0)}
               </Link>
             ) : isSavedOnDevice('post') ? null : (
               <Link
