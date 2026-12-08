@@ -95,3 +95,15 @@ Alembic alone builds the database: `start.sh` (and the `Procfile`) run `alembic 
 ## Lessons
 
 <!-- Maintained by /reflect and the weekly learning workflow. Short, specific, current. -->
+
+- Edit repo files by relative path or through Bash; the folder name has a narrow no-break space before "PM".
+- In zsh, `$VAR` holding several words isn't split; use an array or pass arguments separately.
+- Install backend packages with `python3.11 -m pip --python backend/.venv/bin/python install`; the venv has no pip.
+- After changing a service function's signature, grep `backend/tests` for monkeypatched lambdas and fakes of it.
+- Confirm each new RLS or tenancy test fails with its protection removed; two passed for unrelated reasons.
+- With two or more companies, `/api/auth/register` refuses; create local test users in a `scope_to_company` session.
+- ReportLab compresses PDF text; view a PDF with `sips -s format png in.pdf --out out.png`.
+- `sh .claude/hooks/check.sh` prints nothing when everything passes; read its exit code.
+- Vitest mocks of `api/client` must export `BACKGROUND`, which the offline queues import.
+- jsdom has no `PointerEvent`; dispatch `new Event('pointerdown')` in vitest instead.
+- macOS tools are BSD: use `sed -i ''` and `cat -et`, not `cat -A`.
