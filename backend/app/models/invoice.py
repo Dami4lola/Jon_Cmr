@@ -13,6 +13,19 @@ if TYPE_CHECKING:
     from .job import Job
 
 
+# The estimate's charge lines an invoice can carry. Estimate has columns of the same names,
+# which is what the invoice builder pre-fills them from.
+ESTIMATE_CHARGE_FIELDS = (
+    "scaffolding_amount",
+    "tooling_amount",
+    "heavy_equipment_amount",
+    "rental_amount",
+    "fuel_amount",
+    "permits_fee",
+    "engineering_fee",
+)
+
+
 class InvoiceStatus(str, Enum):
     DRAFT = "draft"
     SENT = "sent"
@@ -53,6 +66,17 @@ class Invoice(CompanyOwned, table=True):
     inventory_materials: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
     dump_fee: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
     admin_fee: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
+    # The estimate's charge lines, typed in by the manager and added to the subtotal.
+    scaffolding_amount: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
+    tooling_amount: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
+    heavy_equipment_amount: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
+    rental_amount: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
+    fuel_amount: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
+    permits_fee: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
+    engineering_fee: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
+    # The Red Seal share of labour_amount. Already inside labour_amount, so it is never
+    # added to the subtotal; the PDF uses it to split the labour line.
+    redseal_amount: Decimal = Field(default=Decimal("0"), max_digits=10, decimal_places=2)
 
     # Display detail fields
     total_labour_hours: Decimal = Field(default=Decimal("0"), max_digits=8, decimal_places=2)

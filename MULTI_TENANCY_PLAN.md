@@ -17,7 +17,7 @@ Decided:
 | Phase | What | State |
 |---|---|---|
 | 1 | Fix the review findings | Done: commit `37eb62d` on `tester`. No schema change, so it can deploy any time. |
-| 2 | Clean migration starting point for the new database | Done on the `multitenancy` branch. Never deploy that branch to the live Railway: its migration history doesn't include the live database's revision `0027`. The live app keeps shipping from `tester`. |
+| 2 | Clean migration starting point for the new database | Done on the `multitenancy` branch. Never deploy that branch to the live Railway: its migration history doesn't include the live database's revision (`0027`, then `0028`). The live app keeps shipping from `tester`. |
 | 3 | Multi-tenancy in the code | In progress on `multitenancy`. Done: data model and company separation (`0101_companies`, `app/tenancy.py`); per-company rates in `job_cost.py` and `GET /api/company`; sessions with 15-minute access tokens, silent refresh and a 30-minute idle sign-out; RLS, roles and pre-login functions in Postgres (`0102_row_level_security`, tested by `tests/test_rls.py`). The app connects as `app_user` (`DATABASE_URL`; migrations use `MIGRATION_DATABASE_URL`), with tokens that carry the company, rotating refresh tokens and single-use reset links. Links between company tables carry the company on Postgres (`0103_same_company_links`), so even the database owner can't point a row at another company's. Each company's own name, contact details, HST number, logo and invoice terms on its invoices, estimates and payslips, its name in SMS reminders and reset emails, distances from its own office, and its uploads under `companies/{id}/` in S3; no Just Jon details remain in the code or config. Next: the estimator add-on, onboarding and subdomains. |
 | 4 | New Railway project and moving Just Jon in | Not started; the cutover is **[NIGHT]** |
 
@@ -152,6 +152,7 @@ Each company works at `{slug}.obatek.net`. The subdomain sets the branding and t
 4. Write `backend/scripts/import_legacy.py`:
    - It reads `LEGACY_DATABASE_URL`.
    - It creates company #1 from today's Just Jon values, turns the estimator on, and makes the old quick-quote settings company #1 settings.
+   - It gives company #1 an enabled `company_feature_override` row for `invoice_templates` (the Full, Customer and Detailed invoice copies and the estimate's charge lines on invoices; seeded by `0104`). Just Jon has used them on the old app since `0028`, and no plan includes them.
    - Company #1's branding, which used to be hard-coded: legal name "Just Jon Industries INC.", office address 867 Brooke Valley Road, Perth, ON (check this against the live `OFFICE_ADDRESS` variable, which distances were measured from), phone 613-200-9362, email justjonindustries@gmail.com, HST number 709114680RT0001, `company_card_digits` from the live `COMPANY_CARD_DIGITS`, and `settings.invoice_terms` = "Total payable upon receipt. Overdue accounts subject to 2% monthly interest."
    - It uploads `backend/scripts/assets/justjon_logo.png` to `companies/1/logo.png` and sets `logo_s3_key`. Existing receipts and photos stay at their old keys.
    - It copies every table with its IDs kept and `company_id = 1`, maps `inspection_photo.image_path` to `public_url`, and resets the ID sequences.
@@ -160,7 +161,7 @@ Each company works at `{slug}.obatek.net`. The subdomain sets the branding and t
    - Compare `pg_dump --schema-only` of the live database with the new one. Every live column must have a home in the new schema (or be knowingly dropped) before the import script is trusted.
    - Row counts must match table by table.
    - Payroll preview, invoice preview and Job Financials totals for two past periods must match the old app to the cent.
-6. Confirm the old production database is at Alembic head `0027` (`alembic current`).
+6. Confirm the old production database is at Alembic head `0028` (`alembic current`). `0028` adds the invoice's estimate charge lines and `redseal_amount`; the import copies them like any other column.
 7. Build the **offline handoff release** of the old frontend. Browsers keep saved data per web address, so `justjon.obatek.net` can't read what the old app saved: the timesheet queue (`obatek-mutation-queue` in localStorage) and inspections with their photos (`obatek-offline` in IndexedDB). Photos are too big to pass along in a link, so the old app sends its own saved work straight to the new system:
    - This release is built with `VITE_API_URL` pointing at the new backend. The new backend's `CORS_ORIGINS` allows the old Vercel address for as long as that address serves this release.
    - While the device is offline, the app works exactly as before and keeps saving.

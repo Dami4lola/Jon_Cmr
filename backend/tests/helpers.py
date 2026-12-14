@@ -4,7 +4,7 @@ Shared setup for tests that build their own in-memory database.
 from sqlmodel import Session, select
 
 from app.models import Company, Plan
-from app.models.plan import STANDARD_PLAN
+from app.models.plan import STANDARD_PLAN, CompanyFeatureOverride, Feature
 from app.services.job_cost import CompanyRates
 from app.tenancy import scope_to_company
 
@@ -37,3 +37,15 @@ def company_session(engine, company_id: int = TEST_COMPANY_ID) -> Session:
 # A company created today starts with Just Jon's rates, so the characterization tests
 # pin the figures for exactly that company.
 JUST_JON_RATES = CompanyRates.for_company(Company(name="Just Jon", slug="justjon"))
+
+
+def give_feature(engine, code: str, company_id: int = TEST_COMPANY_ID, enabled: bool = True) -> None:
+    """Turn a feature on (or off) for one company through an override, as is done for Just Jon."""
+    with Session(engine) as session:
+        feature = session.exec(select(Feature).where(Feature.code == code)).first()
+        if feature is None:
+            feature = Feature(code=code, name=code)
+            session.add(feature)
+            session.flush()
+        session.add(CompanyFeatureOverride(company_id=company_id, feature_id=feature.id, enabled=enabled))
+        session.commit()

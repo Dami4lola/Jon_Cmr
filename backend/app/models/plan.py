@@ -8,6 +8,9 @@ from .company import CompanyOwned
 
 STANDARD_PLAN = "standard"
 ESTIMATOR_FEATURE = "estimator"
+# The estimate-style invoice copies (Full, Customer, Detailed) and the estimate's charge lines
+# in the invoice builder. Not in any plan; Just Jon has it through an override.
+INVOICE_TEMPLATES_FEATURE = "invoice_templates"
 
 
 class Plan(SQLModel, table=True):

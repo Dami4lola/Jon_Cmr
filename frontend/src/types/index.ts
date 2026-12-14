@@ -10,7 +10,13 @@ export interface User {
   worker_name?: string;
   idle_timeout_minutes?: number;
   idle_warning_minutes?: number;
+  // The company's enabled feature codes, saved on the device with the user. Absent on a
+  // user saved before features existed, which reads as none until the next refresh.
+  features?: string[];
 }
+
+// The estimate-style invoice copies and the estimate's charge lines in the invoice builder.
+export const INVOICE_TEMPLATES_FEATURE = 'invoice_templates';
 
 export interface Role {
   id: number;
@@ -196,7 +202,22 @@ export interface TimesheetCreate {
 }
 
 // Invoice Types
-export interface Invoice {
+// The estimate's charge lines an invoice can carry, keyed as the API names them.
+export const ESTIMATE_CHARGE_FIELDS = [
+  'scaffolding_amount',
+  'tooling_amount',
+  'heavy_equipment_amount',
+  'rental_amount',
+  'fuel_amount',
+  'permits_fee',
+  'engineering_fee',
+] as const;
+
+export type EstimateChargeField = (typeof ESTIMATE_CHARGE_FIELDS)[number];
+
+export type EstimateCharges = Record<EstimateChargeField, string>;
+
+export interface Invoice extends EstimateCharges {
   id: number;
   job_id: number;
   invoice_number: string;
@@ -217,6 +238,8 @@ export interface Invoice {
   inventory_materials: string;
   dump_fee: string;
   admin_fee: string;
+  // The Red Seal share of labour_amount, already counted inside it.
+  redseal_amount: string;
   total_labour_hours: string;
   total_distance_km: string;
   km_rate: string;
@@ -226,7 +249,7 @@ export interface Invoice {
   client?: ClientBrief;
 }
 
-export interface InvoiceCreate {
+export interface InvoiceCreate extends Partial<Record<EstimateChargeField, number>> {
   invoice_number?: string;
   scope_of_work?: string;
   period_start?: string;
@@ -238,6 +261,7 @@ export interface InvoiceCreate {
   inventory_materials?: number;
   dump_fee?: number;
   admin_fee?: number;
+  redseal_amount?: number;
   total_labour_hours?: number;
   total_distance_km?: number;
   km_rate?: number;
@@ -247,13 +271,14 @@ export interface InvoiceCreate {
   notes?: string;
 }
 
-export interface InvoiceUpdate {
+export interface InvoiceUpdate extends Partial<Record<EstimateChargeField, number>> {
   labour_amount?: number;
   travel_amount?: number;
   materials_amount?: number;
   inventory_materials?: number;
   dump_fee?: number;
   admin_fee?: number;
+  redseal_amount?: number;
   total_labour_hours?: number;
   total_distance_km?: number;
   km_rate?: number;
@@ -274,9 +299,15 @@ export interface InvoicePreview {
   materials_amount: string;
   inventory_materials: string;
   admin_fee: string;
+  redseal_amount: string;
   subtotal: string;
   hst_amount: string;
   total: string;
+  // The job's estimate figures for the estimate's charge lines, or null with no estimate.
+  estimate_charges: EstimateCharges | null;
+  // What the builder starts those lines at: the estimate's figures on a job's first
+  // invoice, 0 on later ones so progress billing can't bill them twice.
+  suggested_charges: EstimateCharges;
   labour_rate: string;
   redseal_rate: string;
   km_rate: string;

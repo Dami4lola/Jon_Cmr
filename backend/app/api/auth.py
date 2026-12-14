@@ -14,6 +14,7 @@ from sqlmodel import select
 from ..config import settings
 from ..models import ACTIVE_COMPANY_STATUSES, Company, PasswordResetToken, User, Worker
 from ..schemas.auth import Token, RegisterRequest, UserResponse, ForgotPasswordRequest, ResetPasswordRequest, ChangePasswordRequest, MessageResponse
+from ..services.features import enabled_features
 from ..services.auth import decode_token, get_password_hash, token_hash, verify_and_upgrade_password, verify_password
 from ..services.auth_lookup import find_account_by_email, find_login, find_reset_token
 from ..services.companies import scope_to_only_active_company
@@ -180,6 +181,7 @@ def get_current_user_info(
         worker_name=worker.name if worker else None,
         idle_timeout_minutes=settings.IDLE_TIMEOUT_MINUTES,
         idle_warning_minutes=settings.IDLE_WARNING_MINUTES,
+        features=sorted(enabled_features(session)),
     )
 
 

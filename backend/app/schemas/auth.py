@@ -75,5 +75,9 @@ class UserResponse(BaseModel):
     idle_timeout_minutes: int = 30
     idle_warning_minutes: int = 5
 
+    # The company's enabled feature codes. The app saves them with the user, so they are
+    # there from the moment it opens, signal or not.
+    features: List[str] = []
+
     class Config:
         from_attributes = True

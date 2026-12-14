@@ -9,11 +9,11 @@ from decimal import Decimal
 
 from app.models import Client, Estimate, EstimateScaffoldingRow, EstimateTask
 from app.services.branding import CompanyBranding
+from app.services.work_document_pdf import rich_text
 from app.services.estimate_pdf import (
     EstimatePdfVersion,
     _charges_table_rows,
     _meta_lines,
-    _rich_text,
     generate_estimate_pdf,
 )
 
@@ -65,16 +65,16 @@ class TestChargesTableRows:
 
 class TestRichText:
     def test_double_asterisks_render_bold(self):
-        assert _rich_text("**Tile Revision**2x techs") == "<b>Tile Revision</b>2x techs"
+        assert rich_text("**Tile Revision**2x techs") == "<b>Tile Revision</b>2x techs"
 
     def test_markup_characters_are_escaped(self):
-        assert _rich_text("a < b & c > d") == "a &lt; b &amp; c &gt; d"
+        assert rich_text("a < b & c > d") == "a &lt; b &amp; c &gt; d"
 
     def test_unmatched_asterisks_are_left_as_typed(self):
-        assert _rich_text("2 ** 3") == "2 ** 3"
+        assert rich_text("2 ** 3") == "2 ** 3"
 
     def test_line_breaks_are_kept(self):
-        assert _rich_text("line one\r\nline two\nthree") == "line one<br/>line two<br/>three"
+        assert rich_text("line one\r\nline two\nthree") == "line one<br/>line two<br/>three"
 
 
 class TestGenerateEstimatePdf:

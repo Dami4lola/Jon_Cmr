@@ -16,6 +16,8 @@ interface AuthState {
   isAdmin: () => boolean;
   isEstimator: () => boolean;
   hasRole: (role: string) => boolean;
+  // Read from the saved user, so it answers offline and never calls the server.
+  hasFeature: (code: string) => boolean;
 
   // Actions
   login: (token: string, user: User, refreshToken?: string) => void;
@@ -53,6 +55,11 @@ export const useAuthStore = create<AuthState>()(
         const { user } = get();
         if (!user) return false;
         return user.roles.includes(role);
+      },
+
+      hasFeature: (code: string) => {
+        const { user } = get();
+        return user?.features?.includes(code) ?? false;
       },
 
       login: (token, user, refreshToken) => {
