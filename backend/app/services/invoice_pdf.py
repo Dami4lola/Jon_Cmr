@@ -1,107 +1,65 @@
 """
 PDF Invoice Generation for Just Jon Handyman Services
-Uses ReportLab to generate professional invoices
+Uses ReportLab. Laid out like the estimates, in the business's own "Work Estimate"
+template (plain white header, simple 2-column charges table), titled Invoice, with the
+payment instructions in the footer.
 """
-import os
+import datetime as dt
+from dataclasses import dataclass, replace
+from decimal import Decimal
+from enum import Enum
+from functools import partial
 from io import BytesIO
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.units import inch
-from reportlab.lib import colors
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_RIGHT
+from reportlab.platypus import KeepTogether, SimpleDocTemplate, Table, Paragraph, Spacer
 
 from ..models import Invoice, Client
+from .work_document_pdf import (
+    COMPANY_EMAIL,
+    COMPANY_NAME,
+    DETAILED_SPACING,
+    STANDARD_SPACING,
+    LineSpacing,
+    amount_or_slash,
+    charges_table,
+    document_styles,
+    draw_header_footer,
+    hours_table,
+    rich_text,
+)
 
-# Company info
-COMPANY_NAME = "Just Jon Industries INC."
-COMPANY_ADDRESS = "867 Brooke Valley Road, Perth, ON"
-COMPANY_HST = "HST# 709114680RT0001"
-COMPANY_PHONE = "613-200-9362"
-COMPANY_EMAIL = "justjonindustries@gmail.com"
-
-# Theme
-THEME_COLOR = colors.HexColor("#1a1a2e")
-ACCENT_COLOR = colors.HexColor("#2c5f78")
-TEXT_COLOR = colors.HexColor("#333333")
-LIGHT_BG = colors.HexColor("#f8f9fa")
-BORDER_COLOR = colors.HexColor("#dee2e6")
-
-LOGO_PATH = os.path.join(os.path.dirname(__file__), "justjon_logo.png")
-
-
-def draw_header_footer(canvas, doc):
-    """Draw static header and footer on every page."""
-    canvas.saveState()
-    page_width, page_height = letter
-
-    # --- HEADER ---
-    header_height = 1.4 * inch
-    canvas.setFillColor(THEME_COLOR)
-    canvas.rect(0, page_height - header_height, page_width, header_height, fill=1, stroke=0)
-
-    # Left side: Company info
-    canvas.setFillColor(colors.white)
-    left_x = 0.5 * inch
-    top_y = page_height - 0.35 * inch
-
-    canvas.setFont("Helvetica-Bold", 24)
-    canvas.drawString(left_x, top_y, "INVOICE")
-
-    canvas.setFont("Helvetica-Bold", 10)
-    canvas.drawString(left_x, top_y - 24, COMPANY_NAME)
-
-    canvas.setFont("Helvetica", 9)
-    canvas.drawString(left_x, top_y - 38, COMPANY_ADDRESS)
-    canvas.drawString(left_x, top_y - 50, COMPANY_HST)
-    canvas.drawString(left_x, top_y - 62, f"{COMPANY_PHONE}  |  {COMPANY_EMAIL}")
-
-    # Right side: Logo or text fallback
-    right_x = page_width - 0.5 * inch
-    if os.path.exists(LOGO_PATH):
-        try:
-            canvas.drawImage(
-                LOGO_PATH,
-                right_x - 1.8 * inch,
-                page_height - header_height + 0.2 * inch,
-                width=1.8 * inch,
-                height=1.0 * inch,
-                preserveAspectRatio=True,
-                anchor="sw",
-                mask="auto",
-            )
-        except Exception:
-            _draw_logo_text(canvas, right_x, top_y)
-    else:
-        _draw_logo_text(canvas, right_x, top_y)
-
-    # --- FOOTER ---
-    footer_top = 0.85 * inch
-    canvas.setStrokeColor(BORDER_COLOR)
-    canvas.setLineWidth(0.5)
-    canvas.line(0.5 * inch, footer_top, page_width - 0.5 * inch, footer_top)
-
-    canvas.setFillColor(TEXT_COLOR)
-    canvas.setFont("Helvetica", 8)
-    y = footer_top - 14
-    canvas.drawString(0.5 * inch, y, f"E-transfer to {COMPANY_EMAIL} or cheque payable to {COMPANY_NAME}")
-    canvas.drawString(0.5 * inch, y - 12, "Total payable upon receipt. Overdue accounts subject to 2% monthly interest.")
-
-    # Powered by OBATEK (bottom right)
-    canvas.setFont("Helvetica", 7)
-    canvas.setFillColor(colors.HexColor("#999999"))
-    canvas.drawRightString(right_x, 0.3 * inch, "Powered by OBATEK")
-
-    canvas.restoreState()
+PAYMENT_LINES = (
+    f"E-transfer to {COMPANY_EMAIL} or cheque payable to {COMPANY_NAME}",
+    "Total payable upon receipt. Overdue accounts subject to 2% monthly interest.",
+)
 
 
-def _draw_logo_text(canvas, right_x, top_y):
-    """Fallback: draw company name as styled text instead of logo image."""
-    canvas.setFont("Helvetica-Bold", 14)
-    canvas.setFillColor(colors.white)
-    canvas.drawRightString(right_x, top_y - 10, "Just Jon")
-    canvas.setFont("Helvetica", 10)
-    canvas.drawRightString(right_x, top_y - 26, "Handyman Services")
+class InvoicePdfVersion(str, Enum):
+    """
+    FULL is for internal use: every charge line and the hours from each timesheet.
+    CUSTOMER is the short invoice: subtotal, HST and total only.
+    DETAILED is the itemized invoice for the client: every charge line, no hours.
+    """
+    FULL = "full"
+    CUSTOMER = "customer"
+    DETAILED = "detailed"
+
+
+@dataclass(frozen=True)
+class InvoiceHoursRow:
+    """One timesheet's billable hours, for the internal copy."""
+    date: dt.date
+    worker_name: str
+    hours: Decimal
+    is_redseal: bool
+
+
+def _line_spacing(version: InvoicePdfVersion) -> LineSpacing:
+    """The estimate's spacing, with room at the bottom for the payment lines."""
+    spacing = DETAILED_SPACING if version == InvoicePdfVersion.DETAILED else STANDARD_SPACING
+    return replace(spacing, bottom_margin=0.9 * inch)
 
 
 def _format_billing_period(invoice: Invoice) -> str | None:
@@ -121,186 +79,190 @@ def _format_billing_period(invoice: Invoice) -> str | None:
     return None
 
 
-def generate_invoice_pdf(invoice: Invoice, client: Client) -> bytes:
-    """Generate a PDF invoice and return it as bytes."""
+def _hst_label(invoice: Invoice) -> str:
+    """The rate is read back from the invoice's own figures, so a reprint shows what was charged."""
+    if not invoice.subtotal:
+        return "HST"
+    rate = (Decimal(invoice.hst_amount) / Decimal(invoice.subtotal) * 100).quantize(Decimal("0.1"))
+    return f"HST ({rate.normalize():f}%)"
+
+
+def _when_charged(label: str, amount) -> list[tuple]:
+    """A line the client's template doesn't have, listed only when it carries an amount."""
+    return [(label, amount)] if amount and amount > 0 else []
+
+
+def _full_charge_lines(invoice: Invoice) -> list[tuple]:
+    kms_label = "Kms"
+    if invoice.travel_amount:
+        kms_label = f"Kms ({invoice.total_distance_km:,.0f} km @ ${invoice.km_rate:,.2f}/km)"
+    return [
+        ("Labour", invoice.labour_amount - invoice.redseal_amount),
+        (kms_label, invoice.travel_amount),
+        ("Materials (before tax)", invoice.materials_amount),
+        *_when_charged("Inventory Materials Used", invoice.inventory_materials),
+        ("Scaffolding", invoice.scaffolding_amount),
+        ("Tooling / Supplies", invoice.tooling_amount),
+        ("Heavy Equipment", invoice.heavy_equipment_amount),
+        ("Red Seal Labour", invoice.redseal_amount),
+        ("Rental", invoice.rental_amount),
+        ("Fuel", invoice.fuel_amount),
+        ("Dump Fee", invoice.dump_fee),
+        ("Admin Fee", invoice.admin_fee),
+        ("Permit Fee", invoice.permits_fee),
+        ("Engineering Fee", invoice.engineering_fee),
+    ]
+
+
+def _detailed_charge_lines(invoice: Invoice) -> list[tuple]:
+    """The charge lines of the client's own Work Estimate template, as on the detailed estimate."""
+    return [
+        ("Labour", invoice.labour_amount - invoice.redseal_amount),
+        ("Kms", invoice.travel_amount),
+        ("Materials (before tax)", invoice.materials_amount),
+        *_when_charged("Inventory Materials Used", invoice.inventory_materials),
+        *_when_charged("Scaffolding", invoice.scaffolding_amount),
+        *_when_charged("Tooling / Supplies", invoice.tooling_amount),
+        ("Heavy Equipment", invoice.heavy_equipment_amount),
+        ("Red Seal Trades", invoice.redseal_amount),
+        ("Rental", invoice.rental_amount),
+        ("Fuel", invoice.fuel_amount),
+        ("Dump Fee", invoice.dump_fee),
+        ("Admin Fee", invoice.admin_fee),
+        ("Permit Fee", invoice.permits_fee),
+        ("Engineering", invoice.engineering_fee),
+    ]
+
+
+def _totals_rows(invoice: Invoice, currency_sign: str) -> list[list[str]]:
+    rows = [["Subtotal", f"{currency_sign}{invoice.subtotal:,.2f}"]]
+    if invoice.hst_amount:
+        rows.append([_hst_label(invoice), f"{currency_sign}{invoice.hst_amount:,.2f}"])
+    rows.append(["Total Due", f"{currency_sign}{invoice.total:,.2f}"])
+    return rows
+
+
+def _charges_table_rows(invoice: Invoice, version: InvoicePdfVersion) -> list[list[str]]:
+    """
+    The rows of the charges table.
+
+    The customer copy shows only what the client pays, never how the price is built up.
+    The full and detailed copies list every charge line, with '/' for the unused ones.
+    """
+    if version == InvoicePdfVersion.CUSTOMER:
+        if not invoice.hst_amount:
+            return [["Total Due", f"${invoice.total:,.2f}"]]
+        return _totals_rows(invoice, "$")
+
+    if version == InvoicePdfVersion.DETAILED:
+        charge_lines, currency_sign = _detailed_charge_lines(invoice), ""
+    else:
+        charge_lines, currency_sign = _full_charge_lines(invoice), "$"
+    rows = [["Description", "Amount ($)"]]
+    rows.extend([label, amount_or_slash(amount, currency_sign)] for label, amount in charge_lines)
+    rows.extend(_totals_rows(invoice, currency_sign))
+    return rows
+
+
+def _charges_table(invoice: Invoice, version: InvoicePdfVersion) -> Table:
+    if version == InvoicePdfVersion.DETAILED:
+        column_widths = [4.6 * inch, 1.3 * inch]
+    else:
+        column_widths = [5.0 * inch, 2.0 * inch]
+    return charges_table(
+        _charges_table_rows(invoice, version),
+        totals_only=version == InvoicePdfVersion.CUSTOMER,
+        row_padding=_line_spacing(version).charges_row_padding,
+        column_widths=column_widths,
+        total_rows=len(_totals_rows(invoice, "")),
+    )
+
+
+def _meta_lines(invoice: Invoice, client: Client, version: InvoicePdfVersion) -> list[str]:
+    """The invoice and client details under the title. The detailed copy adds the client's email."""
+    lines = [
+        f"Invoice No: {escape(invoice.invoice_number)}",
+        f"Invoice Date: {invoice.created_date.strftime('%B %d, %Y')}",
+    ]
+    if invoice.due_date:
+        lines.append(f"Due Date: {invoice.due_date.strftime('%B %d, %Y')}")
+    billing_period = _format_billing_period(invoice)
+    if billing_period:
+        lines.append(f"Billing Period: {billing_period}")
+    lines.append(f"Bill To: {escape(client.name)}")
+    if client.address:
+        lines.append(f"Address: {escape(client.address.replace(chr(10), ', '))}")
+    if client.phone_number:
+        lines.append(f"Phone: {escape(client.phone_number)}")
+    if client.email and version == InvoicePdfVersion.DETAILED:
+        lines.append(f"Email: {escape(client.email)}")
+    return lines
+
+
+def _hours_section(hours: list[InvoiceHoursRow], styles) -> list:
+    rows = [["Date", "Worker", "Hours", ""]]
+    for row in hours:
+        rows.append([
+            row.date.strftime("%b %d, %Y"),
+            Paragraph(escape(row.worker_name), styles.task_cell),
+            f"{row.hours:g}",
+            "Red Seal" if row.is_redseal else "",
+        ])
+    total_hours = sum((row.hours for row in hours), Decimal("0"))
+    rows.append(["", "Total", f"{total_hours:g}", ""])
+    table = hours_table(rows, [1.3 * inch, 3.6 * inch, 0.8 * inch, 1.8 * inch])
+    return [Paragraph("Hours", styles.section_heading), table, Spacer(1, 0.2 * inch)]
+
+
+def generate_invoice_pdf(
+    invoice: Invoice,
+    client: Client,
+    version: InvoicePdfVersion = InvoicePdfVersion.FULL,
+    *,
+    hours: list[InvoiceHoursRow] = (),
+) -> bytes:
+    """
+    Generate a PDF invoice and return it as bytes. See InvoicePdfVersion for what each copy
+    shows; hours is the per-timesheet breakdown the full copy prints.
+    """
     buffer = BytesIO()
+    spacing = _line_spacing(version)
 
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
-        topMargin=1.7 * inch,
-        bottomMargin=1.1 * inch,
+        topMargin=spacing.top_margin,
+        bottomMargin=spacing.bottom_margin,
         leftMargin=0.5 * inch,
         rightMargin=0.5 * inch,
     )
+    styles = document_styles(spacing)
 
-    elements = []
-    styles = getSampleStyleSheet()
-
-    label_style = ParagraphStyle(
-        "Label", parent=styles["Normal"],
-        fontName="Helvetica-Bold", fontSize=9,
-        textColor=TEXT_COLOR, leading=13,
-    )
-    value_style = ParagraphStyle(
-        "Value", parent=styles["Normal"],
-        fontName="Helvetica", fontSize=9,
-        textColor=TEXT_COLOR, leading=13,
-    )
-    bill_to_header = ParagraphStyle(
-        "BillToHeader", parent=styles["Normal"],
-        fontName="Helvetica-Bold", fontSize=9,
-        alignment=TA_RIGHT, textColor=TEXT_COLOR,
-    )
-    bill_to_text = ParagraphStyle(
-        "BillToText", parent=styles["Normal"],
-        fontName="Helvetica", fontSize=9,
-        alignment=TA_RIGHT, textColor=TEXT_COLOR, leading=13,
-    )
-    section_heading = ParagraphStyle(
-        "SectionHeading", parent=styles["Normal"],
-        fontName="Helvetica-Bold", fontSize=11,
-        textColor=THEME_COLOR, spaceAfter=6, spaceBefore=12,
-    )
-    scope_style = ParagraphStyle(
-        "ScopeText", parent=styles["Normal"],
-        fontName="Helvetica", fontSize=9,
-        textColor=TEXT_COLOR, leading=14, spaceAfter=12,
-    )
-
-    # ==============================
-    # 1. INVOICE META & BILL TO
-    # ==============================
-    inv_data = [
-        [Paragraph("Invoice No.", label_style), Paragraph(str(invoice.invoice_number), value_style)],
-        [Paragraph("Date", label_style), Paragraph(invoice.created_date.strftime("%B %d, %Y"), value_style)],
+    elements = [
+        Paragraph("Invoice", styles.title),
+        Paragraph("<br/>".join(_meta_lines(invoice, client, version)), styles.meta),
+        Spacer(1, spacing.after_meta),
     ]
 
-    billing_period = _format_billing_period(invoice)
-    if billing_period:
-        inv_data.append(
-            [Paragraph("Billing Period", label_style), Paragraph(billing_period, value_style)]
-        )
-
-    t_left = Table(inv_data, colWidths=[1.0 * inch, 2.2 * inch])
-    t_left.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 0),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-    ]))
-
-    address_parts = [client.name]
-    if client.address:
-        address_parts.extend(client.address.split("\n"))
-
-    bill_to_flowables = [Paragraph("<b>Bill To</b>", bill_to_header)]
-    for part in address_parts:
-        bill_to_flowables.append(Paragraph(part, bill_to_text))
-
-    top_table_data = [[t_left, bill_to_flowables]]
-    t_top = Table(top_table_data, colWidths=[3.75 * inch, 3.75 * inch])
-    t_top.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("ALIGN", (1, 0), (1, 0), "RIGHT"),
-    ]))
-
-    elements.append(t_top)
-    elements.append(Spacer(1, 0.3 * inch))
-
-    # ==============================
-    # 2. SCOPE OF WORK
-    # ==============================
     if invoice.scope_of_work:
-        elements.append(Paragraph("SCOPE OF WORK", section_heading))
-        elements.append(Paragraph(invoice.scope_of_work, scope_style))
-        elements.append(Spacer(1, 0.1 * inch))
+        elements.append(Paragraph("Scope of Work", styles.section_heading))
+        elements.append(Paragraph(rich_text(invoice.scope_of_work), styles.scope))
 
-    # ==============================
-    # 3. CHARGES SUMMARY TABLE
-    # ==============================
-    elements.append(Paragraph("CHARGES SUMMARY", section_heading))
+    if version == InvoicePdfVersion.FULL and hours:
+        elements.extend(_hours_section(hours, styles))
 
-    charges_header = ["Description", "Detail", "Amount"]
-    charges_data = [charges_header]
+    elements.append(KeepTogether([_charges_table(invoice, version)]))
+    elements.append(Spacer(1, spacing.after_charges))
 
-    charges_data.append(["Labour", "", f"${invoice.labour_amount:,.2f}"])
-
-    km_display = f"{invoice.total_distance_km:,.0f} km @ ${invoice.km_rate:,.2f}/km"
-    charges_data.append(["Travel", km_display, f"${invoice.travel_amount:,.2f}"])
-
-    charges_data.append(["Materials (before tax)", "", f"${invoice.materials_amount:,.2f}"])
-
-    if invoice.inventory_materials > 0:
-        charges_data.append(["Inventory Materials Used", "", f"${invoice.inventory_materials:,.2f}"])
-
-    if invoice.dump_fee > 0:
-        charges_data.append(["Dump Fee", "", f"${invoice.dump_fee:,.2f}"])
-
-    if invoice.admin_fee > 0:
-        charges_data.append(["Admin Fee", "", f"${invoice.admin_fee:,.2f}"])
-
-    col_widths = [2.8 * inch, 2.4 * inch, 2.3 * inch]
-    t_charges = Table(charges_data, colWidths=col_widths)
-
-    charges_style = [
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
-        ("TEXTCOLOR", (0, 0), (-1, -1), TEXT_COLOR),
-        ("BACKGROUND", (0, 0), (-1, 0), LIGHT_BG),
-        ("LINEBELOW", (0, 0), (-1, 0), 1, BORDER_COLOR),
-        ("LINEBELOW", (0, -1), (-1, -1), 1, BORDER_COLOR),
-        ("ALIGN", (2, 0), (2, -1), "RIGHT"),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-        ("LEFTPADDING", (0, 0), (0, -1), 6),
-    ]
-
-    for i in range(1, len(charges_data)):
-        if i % 2 == 0:
-            charges_style.append(("BACKGROUND", (0, i), (-1, i), LIGHT_BG))
-
-    t_charges.setStyle(TableStyle(charges_style))
-    elements.append(t_charges)
-    elements.append(Spacer(1, 0.2 * inch))
-
-    # ==============================
-    # 4. TOTALS
-    # ==============================
-    totals_data = [
-        ["Subtotal", f"${invoice.subtotal:,.2f}"],
-        [f"HST (13%) - {COMPANY_HST}", f"${invoice.hst_amount:,.2f}"],
-        ["Total Due", f"${invoice.total:,.2f}"],
-    ]
-
-    t_totals = Table(totals_data, colWidths=[2.5 * inch, 1.5 * inch])
-    t_totals.setStyle(TableStyle([
-        ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
-        ("FONTNAME", (0, 0), (-1, -1), "Helvetica"),
-        ("FONTSIZE", (0, 0), (-1, -1), 10),
-        ("TEXTCOLOR", (0, 0), (-1, -1), TEXT_COLOR),
-        ("TOPPADDING", (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-        ("LINEABOVE", (0, -1), (-1, -1), 1.5, THEME_COLOR),
-        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
-        ("FONTSIZE", (0, -1), (-1, -1), 12),
-        ("TEXTCOLOR", (0, -1), (-1, -1), THEME_COLOR),
-        ("TOPPADDING", (0, -1), (-1, -1), 10),
-        ("BOTTOMPADDING", (0, -1), (-1, -1), 10),
-    ]))
-
-    totals_wrapper = Table([[None, t_totals]], colWidths=[3.5 * inch, 4.0 * inch])
-    elements.append(totals_wrapper)
-    elements.append(Spacer(1, 0.3 * inch))
-
-    # ==============================
-    # 5. NOTES
-    # ==============================
     if invoice.notes:
-        elements.append(Paragraph("<b>Notes</b>", label_style))
-        elements.append(Spacer(1, 4))
-        elements.append(Paragraph(invoice.notes, value_style))
+        elements.append(KeepTogether([
+            Paragraph("<b>Notes</b>", styles.label),
+            Spacer(1, 4),
+            Paragraph(rich_text(invoice.notes), styles.value),
+        ]))
 
-    doc.build(elements, onFirstPage=draw_header_footer, onLaterPages=draw_header_footer)
+    header_footer = partial(draw_header_footer, footer_lines=PAYMENT_LINES)
+    doc.build(elements, onFirstPage=header_footer, onLaterPages=header_footer)
 
     buffer.seek(0)
     return buffer.getvalue()

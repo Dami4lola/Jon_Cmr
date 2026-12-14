@@ -13,7 +13,8 @@ from fastapi import APIRouter, HTTPException, status
 from sqlmodel import select
 from sqlalchemy.orm import selectinload
 
-from ..models import Job, Timesheet
+from ..models import Invoice, Job, Timesheet
+from ..models.invoice import ESTIMATE_CHARGE_FIELDS
 from ..schemas.financials import (
     JobCostLineDetail,
     JobInvoiceBrief,
@@ -78,6 +79,13 @@ def _uninvoiced_timesheets(job: Job) -> list[Timesheet]:
             for invoice in job.invoices
         )
     ]
+
+
+def _extra_fees(invoice: Invoice) -> Decimal:
+    """What an invoice charges beyond its timesheets: the fees and the estimate's charge lines."""
+    return invoice.dump_fee + invoice.admin_fee + sum(
+        (getattr(invoice, field) for field in ESTIMATE_CHARGE_FIELDS), Decimal("0")
+    )
 
 
 def _rollup_invoice_status(invoices: list) -> str | None:
@@ -570,7 +578,7 @@ def get_job_financials(
         invoice_number=latest.invoice_number if latest else None,
         invoice_subtotal=invoiced_subtotal if invoices else None,
         invoice_extra_fees=(
-            sum((inv.dump_fee + inv.admin_fee for inv in invoices), Decimal("0"))
+            sum((_extra_fees(inv) for inv in invoices), Decimal("0"))
             if invoices else None
         ),
         invoice_variance_amount=(

@@ -1,6 +1,16 @@
 import api from './client';
 import type { Invoice, InvoiceCreate, InvoicePreview, InvoiceUpdate } from '../types';
 
+// full: internal, with the hours from each timesheet. customer: subtotal, HST and total
+// only. detailed: the client's itemized Work Estimate layout, every charge line and no hours.
+export type InvoicePdfVersion = 'full' | 'customer' | 'detailed';
+
+const PDF_FILENAME_SUFFIX: Record<InvoicePdfVersion, string> = {
+  full: '',
+  customer: '-Customer',
+  detailed: '-Detailed',
+};
+
 export const invoicesApi = {
   list: async (params?: {
     skip?: number;
@@ -48,16 +58,17 @@ export const invoicesApi = {
     await api.delete(`/invoices/${id}`);
   },
 
-  downloadPdf: async (id: number): Promise<Blob> => {
+  downloadPdf: async (id: number, version: InvoicePdfVersion = 'full'): Promise<Blob> => {
     const response = await api.get(`/invoices/${id}/pdf`, {
+      params: { version },
       responseType: 'blob',
     });
     return response.data;
   },
 
-  downloadPdfToFile: async (id: number, invoiceNumber: string): Promise<void> => {
-    const blob = await invoicesApi.downloadPdf(id);
-    const filename = `Invoice-${invoiceNumber}.pdf`;
+  downloadPdfToFile: async (id: number, invoiceNumber: string, version: InvoicePdfVersion = 'full'): Promise<void> => {
+    const blob = await invoicesApi.downloadPdf(id, version);
+    const filename = `Invoice-${invoiceNumber}${PDF_FILENAME_SUFFIX[version]}.pdf`;
 
     if ('showSaveFilePicker' in window) {
       try {
