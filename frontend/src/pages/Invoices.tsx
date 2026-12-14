@@ -1,11 +1,19 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { invoicesApi, settingsApi } from '../api/invoices';
+import { invoicesApi, settingsApi, type InvoicePdfVersion } from '../api/invoices';
+import {
+  InvoiceEstimateCharges,
+  NO_ESTIMATE_CHARGES,
+  estimateChargeAmounts,
+  sumEstimateCharges,
+  type EstimateChargeAmounts,
+} from '../components/InvoiceEstimateCharges';
 import { useAuthStore } from '../store/authStore';
 import { timesheetsApi } from '../api/timesheets';
 import { jobsApi } from '../api/jobs';
 import { formatBillingPeriod, formatCurrency, formatDate } from '../lib/utils';
 import type {
+  EstimateCharges,
   Invoice,
   InvoicePreview,
   InvoiceUpdate,
@@ -21,6 +29,12 @@ const STATUS_COLORS: Record<string, string> = {
   paid: 'bg-green-100 text-green-700',
   overdue: 'bg-red-100 text-red-700',
 };
+
+const PDF_BUTTONS: { version: InvoicePdfVersion; label: string; title: string }[] = [
+  { version: 'full', label: 'Full', title: 'Full PDF for internal use: every charge line and the hours from each timesheet' },
+  { version: 'customer', label: 'Customer', title: 'Client invoice PDF: scope and totals only, no cost breakdown' },
+  { version: 'detailed', label: 'Detailed', title: 'Client invoice PDF with every charge line itemized, no hours' },
+];
 
 const RATE_SOURCE_LABELS: Record<RateSource, string> = {
   job: "this job's rate",
@@ -49,6 +63,9 @@ export function Invoices() {
   const [inventoryMaterials, setInventoryMaterials] = useState(0);
   const [dumpFee, setDumpFee] = useState(0);
   const [adminFee, setAdminFee] = useState(0);
+  const [estimateCharges, setEstimateCharges] = useState<EstimateChargeAmounts>(NO_ESTIMATE_CHARGES);
+  const [estimateReference, setEstimateReference] = useState<EstimateCharges | null>(null);
+  const [redsealAmount, setRedsealAmount] = useState(0);
   const [kmRate, setKmRate] = useState('1.50');
   const [rate, setRate] = useState(80);
   const [includeHst, setIncludeHst] = useState(true);
@@ -136,7 +153,9 @@ export function Invoices() {
   const invoiceableJobs = jobs;
 
   // Calculated totals
-  const subtotal = labourAmount + travelAmount + materialsAmount + inventoryMaterials + dumpFee + adminFee;
+  // The Red Seal share is inside labourAmount, so it is not added again.
+  const subtotal = labourAmount + travelAmount + materialsAmount + inventoryMaterials + dumpFee + adminFee
+    + sumEstimateCharges(estimateCharges);
   const hstAmount = includeHst ? subtotal * 0.13 : 0;
   const total = subtotal + hstAmount;
 
@@ -154,6 +173,8 @@ export function Invoices() {
         inventory_materials: inventoryMaterials,
         dump_fee: dumpFee,
         admin_fee: adminFee,
+        ...estimateCharges,
+        redseal_amount: Math.min(redsealAmount, labourAmount),
         total_labour_hours: labourHours,
         total_distance_km: travelKm,
         km_rate: parseFloat(kmRate) || 1.50,
@@ -224,9 +245,9 @@ export function Invoices() {
     setShowSettingsModal(true);
   };
 
-  const handleDownload = async (invoice: Invoice) => {
+  const handleDownload = async (invoice: Invoice, version: InvoicePdfVersion) => {
     try {
-      await invoicesApi.downloadPdfToFile(invoice.id, invoice.invoice_number);
+      await invoicesApi.downloadPdfToFile(invoice.id, invoice.invoice_number, version);
     } catch (error) {
       alert('Failed to download PDF');
     }
@@ -256,6 +277,9 @@ export function Invoices() {
     setInventoryMaterials(0);
     setDumpFee(0);
     setAdminFee(0);
+    setEstimateCharges(NO_ESTIMATE_CHARGES);
+    setEstimateReference(null);
+    setRedsealAmount(0);
     setKmRate('1.50');
     setIncludeHst(true);
     setScopeOfWork('');
@@ -279,6 +303,8 @@ export function Invoices() {
     setInventoryMaterials(parseFloat(invoice.inventory_materials));
     setDumpFee(parseFloat(invoice.dump_fee));
     setAdminFee(parseFloat(invoice.admin_fee));
+    setEstimateCharges(estimateChargeAmounts(invoice));
+    setRedsealAmount(parseFloat(invoice.redseal_amount) || 0);
     setIncludeHst(parseFloat(invoice.hst_amount) > 0);
     setScopeOfWork(invoice.scope_of_work || '');
     setNotes(invoice.notes || '');
@@ -297,6 +323,9 @@ export function Invoices() {
     setInventoryMaterials(0);
     setDumpFee(0);
     setAdminFee(0);
+    setEstimateCharges(NO_ESTIMATE_CHARGES);
+    setEstimateReference(null);
+    setRedsealAmount(0);
     setKmRate('1.50');
     setIncludeHst(true);
     setScopeOfWork('');
@@ -311,6 +340,9 @@ export function Invoices() {
       setTravelKm(parseFloat(preview.travel_km));
       setMaterialsAmount(parseFloat(preview.materials_amount));
       setInventoryMaterials(parseFloat(preview.inventory_materials));
+      setEstimateCharges(estimateChargeAmounts(preview.suggested_charges));
+      setEstimateReference(preview.estimate_charges);
+      setRedsealAmount(parseFloat(preview.redseal_amount) || 0);
       // Seeded from the resolved rate, not left at the hardcoded default: the form posts
       // this value back, so a job or estimate km rate would otherwise be silently
       // re-priced to 1.50 on submit.
@@ -412,15 +444,16 @@ export function Invoices() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => handleDownload(invoice)}
-                          className="text-obatek hover:text-obatek-dark transition-colors"
-                          title="Download PDF"
-                        >
-                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                          </svg>
-                        </button>
+                        {PDF_BUTTONS.map(({ version, label, title }) => (
+                          <button
+                            key={version}
+                            onClick={() => handleDownload(invoice, version)}
+                            className="text-obatek hover:text-obatek-dark transition-colors text-xs font-medium"
+                            title={title}
+                          >
+                            {label}
+                          </button>
+                        ))}
                         {isAdmin() && (
                           <button
                             onClick={() => handleDownloadReceipts(invoice)}
@@ -758,6 +791,21 @@ export function Invoices() {
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-obatek focus:border-transparent outline-none"
                       />
                     </div>
+                    <div>
+                      <label htmlFor="invoice-redseal-share" className="block text-xs font-medium text-gray-600 mb-1">Red Seal share of labour ($)</label>
+                      <input
+                        id="invoice-redseal-share"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={labourAmount}
+                        value={redsealAmount}
+                        onChange={(e) => setRedsealAmount(Math.max(parseFloat(e.target.value) || 0, 0))}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-obatek focus:border-transparent outline-none"
+                      />
+                      <p className="mt-0.5 text-xs text-gray-400">Already inside the labour amount. The PDF shows it on its own line.</p>
+                    </div>
+                    <InvoiceEstimateCharges amounts={estimateCharges} onChange={setEstimateCharges} estimate={estimateReference} />
                   </div>
                 </div>
 
@@ -1060,6 +1108,21 @@ export function Invoices() {
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-obatek focus:border-transparent outline-none"
                     />
                   </div>
+                  <div>
+                    <label htmlFor="invoice-redseal-share" className="block text-xs font-medium text-gray-600 mb-1">Red Seal share of labour ($)</label>
+                    <input
+                      id="invoice-redseal-share"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max={labourAmount}
+                      value={redsealAmount}
+                      onChange={(e) => setRedsealAmount(Math.max(parseFloat(e.target.value) || 0, 0))}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-obatek focus:border-transparent outline-none"
+                    />
+                    <p className="mt-0.5 text-xs text-gray-400">Already inside the labour amount. The PDF shows it on its own line.</p>
+                  </div>
+                  <InvoiceEstimateCharges amounts={estimateCharges} onChange={setEstimateCharges} />
                 </div>
               </div>
 
@@ -1129,6 +1192,8 @@ export function Invoices() {
                         inventory_materials: inventoryMaterials,
                         dump_fee: dumpFee,
                         admin_fee: adminFee,
+                        ...estimateCharges,
+                        redseal_amount: Math.min(redsealAmount, labourAmount),
                         total_labour_hours: labourHours,
                         total_distance_km: travelKm,
                         km_rate: parseFloat(kmRate) || 1.50,

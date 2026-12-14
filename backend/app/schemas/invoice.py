@@ -1,7 +1,7 @@
 """
 Invoice schemas
 """
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from decimal import Decimal
 from datetime import date
 
@@ -28,6 +28,16 @@ class InvoiceCreate(BaseModel):
     inventory_materials: Decimal | None = None
     dump_fee: Decimal = Decimal("0")
     admin_fee: Decimal = Decimal("0")
+    # The estimate's charge lines, typed in by the manager.
+    scaffolding_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    tooling_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    heavy_equipment_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    rental_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    fuel_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    permits_fee: Decimal = Field(default=Decimal("0"), ge=0)
+    engineering_fee: Decimal = Field(default=Decimal("0"), ge=0)
+    # The Red Seal share of labour. None takes it from the timesheets.
+    redseal_amount: Decimal | None = Field(default=None, ge=0)
     total_labour_hours: Decimal | None = None
     total_distance_km: Decimal | None = None
     # Rate overrides for this one invoice. None means take the job's resolved rate -
@@ -59,9 +69,16 @@ class InvoicePreview(BaseModel):
     materials_amount: Decimal
     inventory_materials: Decimal
     admin_fee: Decimal
+    redseal_amount: Decimal
     subtotal: Decimal
     hst_amount: Decimal
     total: Decimal
+    # The job's estimate figures for the estimate's charge lines, keyed by field name,
+    # or None when the job has no estimate. The builder shows them as a hint.
+    estimate_charges: dict[str, Decimal] | None = None
+    # What the builder starts the estimate's charge lines at: the estimate's figures on
+    # a job's first invoice, and 0 on later ones so progress billing can't bill them twice.
+    suggested_charges: dict[str, Decimal] = {}
     labour_rate: Decimal
     redseal_rate: Decimal
     km_rate: Decimal
@@ -94,6 +111,14 @@ class InvoiceResponse(BaseModel):
     inventory_materials: Decimal
     dump_fee: Decimal
     admin_fee: Decimal
+    scaffolding_amount: Decimal
+    tooling_amount: Decimal
+    heavy_equipment_amount: Decimal
+    rental_amount: Decimal
+    fuel_amount: Decimal
+    permits_fee: Decimal
+    engineering_fee: Decimal
+    redseal_amount: Decimal
     total_labour_hours: Decimal
     total_distance_km: Decimal
     km_rate: Decimal
@@ -128,6 +153,14 @@ class InvoiceUpdate(BaseModel):
     inventory_materials: Decimal | None = None
     dump_fee: Decimal | None = None
     admin_fee: Decimal | None = None
+    scaffolding_amount: Decimal | None = Field(default=None, ge=0)
+    tooling_amount: Decimal | None = Field(default=None, ge=0)
+    heavy_equipment_amount: Decimal | None = Field(default=None, ge=0)
+    rental_amount: Decimal | None = Field(default=None, ge=0)
+    fuel_amount: Decimal | None = Field(default=None, ge=0)
+    permits_fee: Decimal | None = Field(default=None, ge=0)
+    engineering_fee: Decimal | None = Field(default=None, ge=0)
+    redseal_amount: Decimal | None = Field(default=None, ge=0)
     total_labour_hours: Decimal | None = None
     total_distance_km: Decimal | None = None
     km_rate: Decimal | None = None
