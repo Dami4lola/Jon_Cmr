@@ -18,6 +18,7 @@ from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from ..models import Invoice, Job, Client, Timesheet, Receipt, Worker
+from ..models.invoice import ESTIMATE_CHARGE_FIELDS
 from ..schemas.invoice import (
     InvoiceCreate,
     InvoiceResponse,
@@ -28,11 +29,13 @@ from ..schemas.invoice import (
 from ..schemas.job import JobBrief
 from ..schemas.client import ClientBrief
 from ..services.document_numbers import next_document_number
-from ..services.invoice_pdf import generate_invoice_pdf
+from ..services.invoice_pdf import InvoiceHoursRow, InvoicePdfVersion, generate_invoice_pdf
 from ..services.job_cost import (  # noqa: F401
     BillingRates,
+    JobBilling,
     compute_job_billing,
     date_in_period,
+    invoice_billing_rates,
     invoice_amounts,
     resolve_billing_rates,
     LABOUR_RATE,
@@ -96,14 +99,14 @@ def _resolve_invoice_rates(job: Job, data: InvoiceCreate | None) -> BillingRates
     )
 
 
-def _calculate_invoice_amounts(
+def _calculate_invoice_billing(
     session,
     job: Job,
     data: InvoiceCreate | None,
     *,
     period_start: date | None = None,
     period_end: date | None = None,
-):
+) -> JobBilling:
     """
     Auto-calculate all invoice line items from the job's timesheets in the billing period.
     - Labour hours: sum of hours_worked from timesheets (rounded, 4hr min per timesheet)
@@ -119,7 +122,7 @@ def _calculate_invoice_amounts(
     """
     timesheets = _timesheets_in_period(session, job.id, period_start, period_end)
 
-    billing = compute_job_billing(
+    return compute_job_billing(
         job,
         timesheets,
         rates=_resolve_invoice_rates(job, data),
@@ -130,7 +133,43 @@ def _calculate_invoice_amounts(
         # equal but serialize differently, and this value reaches the public quote page.
         minimum_hours=MINIMUM_HOURS,
     )
-    return invoice_amounts(billing)
+
+
+def _calculate_invoice_amounts(
+    session,
+    job: Job,
+    data: InvoiceCreate | None,
+    *,
+    period_start: date | None = None,
+    period_end: date | None = None,
+):
+    """The billing totals for the period, keyed for Invoice(**amounts)."""
+    return invoice_amounts(
+        _calculate_invoice_billing(session, job, data, period_start=period_start, period_end=period_end)
+    )
+
+
+# Every charge line that adds up to the subtotal. redseal_amount is not one: it is the
+# Red Seal share of labour_amount, already counted there.
+SUBTOTAL_LINES = (
+    "labour_amount",
+    "travel_amount",
+    "materials_amount",
+    "inventory_materials",
+    "dump_fee",
+    "admin_fee",
+    *ESTIMATE_CHARGE_FIELDS,
+)
+
+
+def _invoice_subtotal(amounts: dict) -> Decimal:
+    return sum((amounts[line] for line in SUBTOTAL_LINES), Decimal("0"))
+
+
+def _estimate_charges(job: Job) -> dict[str, Decimal] | None:
+    if not job.estimate:
+        return None
+    return {field: getattr(job.estimate, field) or Decimal("0") for field in ESTIMATE_CHARGE_FIELDS}
 
 
 def _overlapping_invoices(
@@ -222,6 +261,8 @@ def invoice_to_response(invoice: Invoice, job: Job, client: Client) -> InvoiceRe
         inventory_materials=invoice.inventory_materials,
         dump_fee=invoice.dump_fee,
         admin_fee=invoice.admin_fee,
+        **{field: getattr(invoice, field) for field in ESTIMATE_CHARGE_FIELDS},
+        redseal_amount=invoice.redseal_amount,
         total_labour_hours=invoice.total_labour_hours,
         total_distance_km=invoice.total_distance_km,
         km_rate=invoice.km_rate,
@@ -316,9 +357,11 @@ def create_invoice(
     if not (data and data.allow_overlap):
         _reject_double_billing(session, job, period_start, period_end)
 
-    amounts = _calculate_invoice_amounts(
+    billing = _calculate_invoice_billing(
         session, job, data, period_start=period_start, period_end=period_end
     )
+    amounts = invoice_amounts(billing)
+    amounts["redseal_amount"] = billing.redseal_labour_billable
 
     # Apply manager overrides if provided
     if data:
@@ -334,16 +377,16 @@ def create_invoice(
             amounts["total_labour_hours"] = data.total_labour_hours
         if data.total_distance_km is not None:
             amounts["total_distance_km"] = data.total_distance_km
+        for field in ESTIMATE_CHARGE_FIELDS:
+            amounts[field] = getattr(data, field)
+        if data.redseal_amount is not None:
+            amounts["redseal_amount"] = data.redseal_amount
+        # An overridden labour figure can be lower than the Red Seal share the timesheets
+        # gave; the share can never be more than the labour it is part of.
+        amounts["redseal_amount"] = min(amounts["redseal_amount"], amounts["labour_amount"])
 
         # Recalculate totals after overrides
-        amounts["subtotal"] = (
-            amounts["labour_amount"]
-            + amounts["travel_amount"]
-            + amounts["materials_amount"]
-            + amounts["inventory_materials"]
-            + amounts["dump_fee"]
-            + amounts["admin_fee"]
-        )
+        amounts["subtotal"] = _invoice_subtotal(amounts)
         if data.include_hst:
             amounts["hst_amount"] = (amounts["subtotal"] * HST_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         else:
@@ -438,9 +481,15 @@ def preview_invoice(
             detail="Job not found",
         )
 
-    amounts = _calculate_invoice_amounts(
+    billing = _calculate_invoice_billing(
         session, job, None, period_start=period_start, period_end=period_end
     )
+    amounts = invoice_amounts(billing)
+    estimate_charges = _estimate_charges(job)
+    if estimate_charges and not job.invoices:
+        suggested_charges = estimate_charges
+    else:
+        suggested_charges = {field: Decimal("0") for field in ESTIMATE_CHARGE_FIELDS}
     rates = resolve_billing_rates(job)
     timesheets = _timesheets_in_period(session, job.id, period_start, period_end)
 
@@ -456,9 +505,12 @@ def preview_invoice(
         materials_amount=amounts["materials_amount"],
         inventory_materials=amounts["inventory_materials"],
         admin_fee=amounts["admin_fee"],
+        redseal_amount=billing.redseal_labour_billable,
         subtotal=amounts["subtotal"],
         hst_amount=amounts["hst_amount"],
         total=amounts["total"],
+        estimate_charges=estimate_charges,
+        suggested_charges=suggested_charges,
         labour_rate=rates.labour_rate,
         redseal_rate=rates.redseal_rate,
         km_rate=rates.km_rate,
@@ -493,14 +545,41 @@ def get_invoice(
     return invoice_to_response(invoice, invoice.job, invoice.job.client)
 
 
+def _hours_rows(session, invoice: Invoice) -> list[InvoiceHoursRow]:
+    """
+    The billable hours of each timesheet in the invoice's period, for the internal copy.
+
+    Read at print time at the invoice's own frozen rates, so a timesheet edited after the
+    invoice went out shows its hours as they are now.
+    """
+    timesheets = _timesheets_in_period(session, invoice.job_id, invoice.period_start, invoice.period_end)
+    billing = compute_job_billing(
+        invoice.job,
+        timesheets,
+        rates=invoice_billing_rates(invoice),
+        minimum_hours=MINIMUM_HOURS,
+    )
+    redseal_ids = {timesheet.id for timesheet in timesheets if timesheet.is_redseal}
+    return [
+        InvoiceHoursRow(
+            date=line.date,
+            worker_name=line.worker_name,
+            hours=line.billable_hours,
+            is_redseal=line.timesheet_id in redseal_ids,
+        )
+        for line in billing.lines
+    ]
+
+
 @router.get("/{invoice_id}/pdf")
 def download_invoice_pdf(
     invoice_id: int,
     session: DBSession,
     current_user: ManagerUser,
     inline: bool = False,
+    version: InvoicePdfVersion = InvoicePdfVersion.FULL,
 ):
-    """Download invoice as PDF (manager only)"""
+    """Download the invoice as a PDF in the full, customer or detailed version (manager only)"""
     statement = (
         select(Invoice)
         .where(Invoice.id == invoice_id)
@@ -514,10 +593,12 @@ def download_invoice_pdf(
             detail="Invoice not found",
         )
 
-    pdf_content = generate_invoice_pdf(invoice, invoice.job.client)
+    hours = _hours_rows(session, invoice) if version == InvoicePdfVersion.FULL else []
+    pdf_content = generate_invoice_pdf(invoice, invoice.job.client, version, hours=hours)
 
     disposition = "inline" if inline else "attachment"
-    filename = f"Invoice_{invoice.invoice_number}.pdf"
+    suffix = "" if version == InvoicePdfVersion.FULL else f"_{version.value.capitalize()}"
+    filename = f"Invoice_{invoice.invoice_number}{suffix}.pdf"
 
     return Response(
         content=pdf_content,
@@ -588,15 +669,9 @@ def update_invoice(
     update_fields = data.model_dump(exclude_none=True, exclude={"include_hst"})
     for field, value in update_fields.items():
         setattr(invoice, field, value)
+    invoice.redseal_amount = min(invoice.redseal_amount, invoice.labour_amount)
 
-    invoice.subtotal = (
-        invoice.labour_amount
-        + invoice.travel_amount
-        + invoice.materials_amount
-        + invoice.inventory_materials
-        + invoice.dump_fee
-        + invoice.admin_fee
-    )
+    invoice.subtotal = _invoice_subtotal({line: getattr(invoice, line) for line in SUBTOTAL_LINES})
 
     apply_hst = data.include_hst if data.include_hst is not None else (invoice.hst_amount > 0)
     invoice.hst_amount = (
