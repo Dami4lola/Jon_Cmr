@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from sqlmodel import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from ..models import Invoice, Job, Client, Timesheet, Receipt, Worker
@@ -409,10 +409,9 @@ def create_invoice(
             job_id=job_id,
             invoice_number=requested_number or generate_invoice_number(session),
             scope_of_work=data.scope_of_work if data else None,
-            due_date=date.today() + timedelta(days=30),
             period_start=period_start,
             period_end=period_end,
-            notes=data.notes if data else "Payment due within 30 days.",
+            notes=data.notes if data else None,
             **amounts,
         )
         session.add(invoice)
