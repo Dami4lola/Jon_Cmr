@@ -154,11 +154,11 @@ class TestChargesTableRows:
 
 
 class TestMetaLines:
-    def test_every_copy_keeps_the_invoice_number_and_dates(self):
+    def test_every_copy_keeps_the_invoice_number_and_leaves_out_a_due_date(self):
         for version in InvoicePdfVersion:
             lines = _meta_lines(make_itemized_invoice(), make_client(), version)
             assert "Invoice No: INV-2026-0002" in lines
-            assert "Due Date: March 30, 2026" in lines
+            assert not any(line.startswith("Due Date") for line in lines)
 
     def test_only_the_detailed_copy_adds_the_email(self):
         client = make_client()
