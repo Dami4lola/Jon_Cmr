@@ -184,8 +184,6 @@ def _meta_lines(invoice: Invoice, client: Client, version: InvoicePdfVersion) ->
         f"Invoice No: {escape(invoice.invoice_number)}",
         f"Invoice Date: {invoice.created_date.strftime('%B %d, %Y')}",
     ]
-    if invoice.due_date:
-        lines.append(f"Due Date: {invoice.due_date.strftime('%B %d, %Y')}")
     billing_period = _format_billing_period(invoice)
     if billing_period:
         lines.append(f"Billing Period: {billing_period}")
